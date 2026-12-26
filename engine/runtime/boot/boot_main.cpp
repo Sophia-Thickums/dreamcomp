@@ -599,6 +599,17 @@ struct Live {
         h = static_cast<std::uint32_t>(static_cast<float>(ext.height) * sy + 0.5f);
     }
 
+    // dreamcomp: FSR 4 would run on a frame of this size: asked for, not failed, and drawn
+    // larger on screen than it is rendered (fsr4.h). The interpolated in-between frames are
+    // skipped while it does — the upscaler works on the rendered frame, not the blend.
+    bool fsr4_fits() const {
+        if (!fsr4_on || fsr4_failed)
+            return false;
+        std::uint32_t ow = 0, oh = 0;
+        fsr4_output_size(ow, oh);
+        return ow >= offscreen.width() && oh >= offscreen.height();
+    }
+
     // Vertical blank: show what the video hardware would be scanning out, and read the keyboard.
     // Returns false when the user has closed the window.
     bool present(std::uint64_t frame, std::uint64_t guest_cycles) {
@@ -640,7 +651,7 @@ struct Live {
         // An open overlay owns the keyboard and pads; the game keeps running with them released.
         window.set_game_input_blocked(overlay_up);
         if (interpolate && interp_ready && from_renderer && !offscreen.readback && !show_fps &&
-            !menu.is_open() && !overlay_up) {
+            !menu.is_open() && !overlay_up && !fsr4_fits()) {
             interp_ready = false;
             std::uint32_t iimage = 0;
             VkCommandBuffer icmd = VK_NULL_HANDLE;

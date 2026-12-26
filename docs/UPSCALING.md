@@ -82,6 +82,10 @@ or FPS-counter path, and the history restarts after such a gap.
 
 ## Notes
 
+- Frame interpolation (`fps = 120`, `--interpolate`): the blended in-between frames are not
+  presented while FSR 4 runs. The upscaler works on the rendered frame, not the blend, so the
+  picture is the game's own rate through FSR 4 instead of alternating between an upscaled frame
+  and a plain one.
 - `--validation` reports the provider's own shaders (AMD's SPIR-V: cooperative-matrix capability
   declared below SPIR-V 1.6, image format validation) — the driver runs them; run validation with
   `--fsr4` off to see the engine's own messages only.
