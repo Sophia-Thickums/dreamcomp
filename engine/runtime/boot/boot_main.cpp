@@ -1712,6 +1712,7 @@ void usage(const char* argv0, std::FILE* out) {
         "  --dump-vram FILE       video memory and the PVR registers from the same instant\n"
         "  --dump-aram FILE       the 2 MB of sound RAM at the stop\n"
         "  --dump FILE            a memory range at the stop\n"
+        "  --dump-ram FILE        the 16 MB of main RAM at the stop, raw (little-endian words)\n"
         "  --screenshot-at N[,N]  write a screenshot at each listed presented frame (F12)\n"
         "  --capture-at N         write a full frame capture at the Nth (F11 by hand)\n"
         "  --wav FILE             record the audio as 16-bit stereo 44.1 kHz\n"
@@ -1781,7 +1782,7 @@ int main(int argc, char** argv) {
         argc = static_cast<int>(ext_args.size());
         argv = ext_argv.data();
     }
-    std::string config, report, sample_file, dump;
+    std::string config, report, sample_file, dump, dump_ram;
     std::string profile_file;          // --profile FILE (dreamcomp): host sampling profiler
     unsigned profile_interval_us = 1000;  // --profile-interval US
     bool stop_on_ta = false;
@@ -1906,6 +1907,8 @@ int main(int argc, char** argv) {
             max_frames = std::strtoull(argv[++i], nullptr, 0);
         else if (!std::strcmp(argv[i], "--dump") && i + 1 < argc)
             dump = argv[++i];
+        else if (!std::strcmp(argv[i], "--dump-ram") && i + 1 < argc)
+            dump_ram = argv[++i];
         else if (!std::strcmp(argv[i], "--sample-file") && i + 1 < argc)
             sample_file = argv[++i];
         else if (!std::strcmp(argv[i], "--profile") && i + 1 < argc)
@@ -3297,6 +3300,19 @@ int main(int argc, char** argv) {
     if (!flash_dump.empty()) {
         std::ofstream o(flash_dump, std::ios::binary);
         o.write(reinterpret_cast<const char*>(sys.memory.flash()), dream::hle::Flash::kSize);
+    }
+    if (!dump_ram.empty()) {  // --dump-ram FILE: the 16 MB of main RAM at the stop, raw (little endian words)
+        if (FILE* f = std::fopen(dump_ram.c_str(), "wb")) {
+            std::vector<std::uint32_t> buf(dream::mem::DcMemory::kRamSize / 4);
+            for (std::size_t i = 0; i < buf.size(); ++i)
+                buf[i] = sys.memory.read32(0x8C000000u + static_cast<std::uint32_t>(i * 4));
+            std::fwrite(buf.data(), 4, buf.size(), f);
+            std::fclose(f);
+            std::printf("wrote %s: main RAM at stop (%u bytes)\n", dump_ram.c_str(),
+                        dream::mem::DcMemory::kRamSize);
+        } else {
+            std::fprintf(stderr, "dump-ram: cannot write %s\n", dump_ram.c_str());
+        }
     }
     if (!dump.empty()) {  // --dump ADDR:LEN: hex dump of guest memory at stop
         const auto colon = dump.find(':');
