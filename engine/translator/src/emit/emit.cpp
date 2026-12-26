@@ -285,7 +285,16 @@ public:
             // A block ending in a conditional branch still falls through on the not-taken path,
             // so it needs the same continuation as one ending in a plain instruction (a loop
             // whose exit is the next function: Crazy Taxi's kmiFBgetfreememEx).
-            if (!ends_in_transfer_.at(start) || is_conditional_branch(last_op(start))) {
+            // And a block ending in a branch whose delay slot another branch targets: the
+            // landing pad after the branch (0x0C07F678 in Heavy Metal: Geomatrix) runs the slot
+            // and falls through to pc+4 — `stop` — so an unconditional branch (jmp @r0) needs
+            // the continuation too, or the landing pad simply returns from the function with
+            // its pushes still on the stack (16 bytes low, PR popped from a local).
+            const std::uint32_t lp = last_pc(start);
+            const bool slot_falls_through =
+                sh4::has_delay_slot(at(lp).op) && slot_labels_.count(lp + 2);
+            if (!ends_in_transfer_.at(start) || is_conditional_branch(last_op(start)) ||
+                slot_falls_through) {
                 auto next = std::next(it);
                 if (next == blocks_.end() || *next != stop) {
                     if (known_.count(normalise(stop))) {
@@ -357,6 +366,15 @@ private:
             pc += sh4::has_delay_slot(i.op) ? 4 : 2;
         }
         return op;
+    }
+    // The address of the block's last instruction (the one whose op is last_op(start)).
+    std::uint32_t last_pc(std::uint32_t start) const {
+        std::uint32_t last = start;
+        for (std::uint32_t pc = start; pc < block_end_.at(start);) {
+            last = pc;
+            pc += sh4::has_delay_slot(at(pc).op) ? 4 : 2;
+        }
+        return last;
     }
     static bool is_conditional_branch(Op op) {
         return op == Op::BT || op == Op::BF || op == Op::BT_S || op == Op::BF_S;
