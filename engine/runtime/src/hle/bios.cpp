@@ -284,8 +284,12 @@ void Bios::sys_flashrom(sh4::Ctx& c, ::dream::Memory& m) {
 std::uint64_t Bios::gd_ticks() const noexcept {
     // Flycast's rate model: large transfers at the GD-ROM's 1.8 MB/s (a 5-sector batch per
     // million cycles), small ones at the G1 bus rate.
+    // DREAM_GD_BATCH_CYCLES overrides the large-transfer batch time (testing: how a load whose
+    // completion lands on the next vblank shifts a frame-keyed script — see docs/ in the port).
+    static const char* batch_env = std::getenv("DREAM_GD_BATCH_CYCLES");
+    const std::uint64_t batch = batch_env && *batch_env ? std::strtoull(batch_env, nullptr, 0) : 1'000'000;
     const std::uint64_t len = static_cast<std::uint64_t>(gd_.read_remaining) * 2048;
-    return len > 10240 ? 1'000'000 : std::max<std::uint64_t>(len * 2, 1000);
+    return len > 10240 ? batch : std::max<std::uint64_t>(len * 2, 1000);
 }
 
 void Bios::gd_start_read() {
