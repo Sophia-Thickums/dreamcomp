@@ -210,8 +210,14 @@ def cmd_setup(a) -> int:
     # file into RAM at run time. Extracted beside the boot binary for the translator; at run
     # time the game reads them off the disc image itself.
     for rel in re.findall(r'^\s*file\s*=\s*"([^"]+)"', from_toml, re.M):
-        with open_image(disc) as img:
-            overlay = Iso9660(img).read_path(os.path.basename(rel))
+        try:
+            with open_image(disc) as img:
+                overlay = Iso9660(img).read_path(os.path.basename(rel))
+        except FileNotFoundError:
+            # A chunk cut out of a container (GAME.BIN@0x1F00000) is not a file on the disc:
+            # it is made by hand and left alone here.
+            print(f"overlay {os.path.basename(rel)}: not a disc file (kept as is)")
+            continue
         path = os.path.join(info["dir"], "game", rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as f:
