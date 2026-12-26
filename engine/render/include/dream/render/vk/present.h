@@ -77,6 +77,9 @@ public:
     // shader averages them, so --scale finally produces the anti-aliasing it was already paying
     // for.
     bool smooth = false;
+    // FSR 1 EASU upscaling instead of averaging when the picture is magnified (the present shader's
+    // push.mode.y). DREAM_FSR=1 in the environment switches it on at create() (dreamcomp).
+    bool fsr = false;
     // An overlay layer (dreamcomp): set before create(). The image is premultiplied RGBA blended
     // over what is already drawn, and it covers the target exactly (fit and display aspect from
     // present_options() are ignored), so a UI rendered at the window's size lands 1:1.

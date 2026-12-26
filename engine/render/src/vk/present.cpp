@@ -1,4 +1,6 @@
 // See present.h.
+#include <cstdio>
+#include <cstdlib>
 #include "dream/render/vk/present.h"
 
 #include <cstring>
@@ -35,6 +37,8 @@ Presenter::~Presenter() {
 }
 
 bool Presenter::create(Context& ctx, VkRenderPass render_pass) {
+    { const char* e = std::getenv("DREAM_FSR"); fsr = e && *e && *e != '0';
+      if (fsr) std::fprintf(stderr, "present: DREAM_FSR set — FSR 1 EASU upscaling on\n"); }
     ctx_ = &ctx;
     render_pass_ = render_pass;
     VkDevice dev = ctx.device();
@@ -395,7 +399,7 @@ bool Presenter::draw_set(VkCommandBuffer cmd, VkDescriptorSet set, std::uint32_t
     const float target_aspect =
         static_cast<float>(target.width) / static_cast<float>(target.height);
     PushConstants push{{1.0f, 1.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}, {1.0f, 1.0f},
-                       {overlay_layer ? 1.0f : 0.0f, 0.0f}};
+                       {overlay_layer ? 1.0f : 0.0f, (fsr && !overlay_layer) ? 1.0f : 0.0f}};
     switch (opts.fit) {
         case PresentOptions::Fit::Letterbox:
             if (target_aspect > image_aspect)
