@@ -101,7 +101,7 @@ containers) in regions: launcher list; panel tab bar, rows, footer; dialog butto
 
 ## Settings keys
 
-`disc`, `scale`, `aspect` (`original`/`expanded`), `fullscreen`, `fps`, `frame_timing` (`display`/`exact`), `latency` (`standard`/`low`), `rumble`, `volume`, `clip`, `hud_fix`,
+`disc`, `scale`, `aspect` (`original`/`expanded`), `upscaler` (`off`/`fsr4`), `fullscreen`, `fps`, `frame_timing` (`display`/`exact`), `latency` (`standard`/`low`), `rumble`, `volume`, `clip`, `hud_fix`,
 `hud_layout`, `texture_pack`, `dump_textures`, `mods` (ARCHITECTURE.md § Settings).
 
 ## How it is built

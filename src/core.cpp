@@ -283,7 +283,7 @@ public:
             if (eq != std::string::npos &&
                 (key == "texture_pack" || key == "dump_textures" || key == "aspect" ||
                  key == "fullscreen" || key == "scale" || key == "rumble" || key == "mods" || key == "volume" || key == "clip" ||
-                 key == "fps" || key == "frame_timing" || key == "latency"))
+                 key == "fps" || key == "frame_timing" || key == "latency" || key == "upscaler"))
                 g_settings.set(key, kv.substr(eq + 1));
         }
         // The aspect flags decide the render target's shape, which the engine needs before it
@@ -331,6 +331,9 @@ public:
             args.push_back("--present-path");
             args.push_back("dxgi");
         }
+        // Upscaling (dreamcomp, docs/UPSCALING.md): "fsr4" asks the engine for FSR 4 (fsr4.h).
+        if (g_settings.get("upscaler", "off") == "fsr4" && !has_flag(args, "--fsr4"))
+            args.push_back("--fsr4");
 
         // For the in-game menu (wants_overlay()).
         config_path_ = flag_value(args, "--config");

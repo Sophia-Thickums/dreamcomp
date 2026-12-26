@@ -26,12 +26,29 @@ bool Offscreen::create(Context& ctx, std::uint32_t width, std::uint32_t height) 
         return false;
     }
     const VkFormat depth_format = pick_depth_format(ctx.physical_device());
-    if (!depth_.create(ctx, depth_format, extent_, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+    // dreamcomp: SAMPLED as well as the attachment use, and STORE rather than DONT_CARE: the
+    // FSR 4 upscaler reads the frame's depth (fsr4.h).
+    if (!depth_.create(ctx, depth_format, extent_,
+                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                        format_has_stencil(depth_format)
                            ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT
                            : VK_IMAGE_ASPECT_DEPTH_BIT)) {
         error_ = "could not create the offscreen depth attachment";
         return false;
+    }
+    depth_format_ = depth_format;
+    {
+        // A depth-only view: sampling a depth/stencil view has to leave the stencil aspect out.
+        VkImageViewCreateInfo dvci{};
+        dvci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        dvci.image = depth_.image();
+        dvci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        dvci.format = depth_format;
+        dvci.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+        if (vkCreateImageView(ctx.device(), &dvci, nullptr, &depth_sample_view_) != VK_SUCCESS) {
+            error_ = "could not create the offscreen depth sample view";
+            return false;
+        }
     }
 
     VkAttachmentDescription attachments[2]{};
@@ -46,7 +63,8 @@ bool Offscreen::create(Context& ctx, std::uint32_t width, std::uint32_t height) 
     attachments[1].format = depth_format;
     attachments[1].samples = VK_SAMPLE_COUNT_1_BIT;
     attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    attachments[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    // dreamcomp: STORE, for the same reason: the FSR 4 upscaler reads the depth afterwards.
+    attachments[1].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;  // modifier volumes start clear
     attachments[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     attachments[1].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -140,12 +158,16 @@ void Offscreen::destroy() {
             vkDestroyFramebuffer(dev, framebuffer_, nullptr);
         if (render_pass_)
             vkDestroyRenderPass(dev, render_pass_, nullptr);
+        if (depth_sample_view_)
+            vkDestroyImageView(dev, depth_sample_view_, nullptr);
     }
     fence_ = VK_NULL_HANDLE;
     pool_ = VK_NULL_HANDLE;
     cmd_ = VK_NULL_HANDLE;
     framebuffer_ = VK_NULL_HANDLE;
     render_pass_ = VK_NULL_HANDLE;
+    depth_sample_view_ = VK_NULL_HANDLE;
+    depth_format_ = VK_FORMAT_UNDEFINED;
     readback_.destroy();
     colour_.destroy();
     depth_.destroy();

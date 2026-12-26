@@ -24,6 +24,10 @@ struct DeviceCapabilities {
     // VK_KHR_external_memory_win32 + VK_KHR_win32_keyed_mutex enabled: images can be shared with
     // D3D11 (dreamcomp, DxgiPresenter).
     bool win32_interop = false;
+    // dreamcomp: the device was created with the extensions and features the FSR 4 upscaler
+    // provider needs (fsr4.h): VK_KHR_cooperative_matrix, VK_EXT_shader_float8, compute shader
+    // derivatives, the 64-bit image atomics, and the subgroup/memory-model features.
+    bool fsr4 = false;
     std::uint32_t max_texture_size = 0;
     std::string device_name;
 };
@@ -59,6 +63,7 @@ private:
     VkQueue queue_ = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT debug_ = VK_NULL_HANDLE;
     std::uint32_t queue_family_ = 0;
+    std::uint32_t api_version_ = VK_API_VERSION_1_1;  // the instance's (dreamcomp: 1.3 for fsr4)
     DeviceCapabilities caps_;
     std::string error_;
 };

@@ -56,6 +56,12 @@ public:
     // false: render() leaves the colour image ready to sample (sampled_view()) and skips the copy.
     bool readback = true;
     VkImageView sampled_view() const noexcept { return colour_.view(); }
+    // dreamcomp: what the FSR 4 upscaler reads (fsr4.h) — the colour image as the renderer drew
+    // it, the depth attachment, and a depth-only view of it that can be sampled.
+    VkImage color_image() const noexcept { return colour_.image(); }
+    VkImage depth_image() const noexcept { return depth_.image(); }
+    VkImageView depth_sample_view() const noexcept { return depth_sample_view_; }
+    VkFormat depth_format() const noexcept { return depth_format_; }
     bool has_frame() const noexcept { return frames > 0; }
 
     const std::string& error() const noexcept { return error_; }
@@ -72,6 +78,8 @@ private:
     VkFence fence_ = VK_NULL_HANDLE;
     HostBuffer readback_;
     bool have_pixels_ = false;
+    VkImageView depth_sample_view_ = VK_NULL_HANDLE;  // DEPTH aspect only, for the upscaler
+    VkFormat depth_format_ = VK_FORMAT_UNDEFINED;
     bool copy_to_host();
     // Pipelining (dreamcomp): render() returns once the frame is submitted; the CPU waits for it
     // only when it next needs the command buffer or the pixels.

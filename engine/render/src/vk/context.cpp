@@ -35,7 +35,16 @@ bool Context::create(const std::vector<const char*>& surface_extensions, bool wa
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "dream-recomp";
+    // dreamcomp: the FSR 4 provider (fsr4.h) needs Vulkan 1.3 features. Ask for 1.3 when the
+    // loader has it; an older loader keeps the 1.1 the engine was written for.
     app.apiVersion = VK_API_VERSION_1_1;
+    if (auto enumerate = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+            vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion"))) {
+        std::uint32_t version = VK_API_VERSION_1_1;
+        if (enumerate(&version) == VK_SUCCESS && version >= VK_API_VERSION_1_3)
+            app.apiVersion = VK_API_VERSION_1_3;
+    }
+    api_version_ = app.apiVersion;
 
     std::uint32_t count = 0;
     vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
@@ -149,10 +158,63 @@ bool Context::pick_device() {
     caps_.fragment_shader_interlock =
         has_extension(device_exts, "VK_EXT_fragment_shader_interlock");
 
+    // dreamcomp: the FSR 4 upscaler provider (fsr4.h) needs these device extensions and the
+    // features below enabled on the device. They are asked for only when the device offers
+    // every one of them; a device without them keeps the engine's own present path and
+    // caps().fsr4 says so.
+    const bool fsr4_exts =
+        api_version_ >= VK_API_VERSION_1_3 &&
+        has_extension(device_exts, "VK_KHR_cooperative_matrix") &&
+        has_extension(device_exts, "VK_EXT_shader_float8") &&
+        has_extension(device_exts, "VK_KHR_compute_shader_derivatives") &&
+        has_extension(device_exts, "VK_EXT_shader_image_atomic_int64");
+    VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+    VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR fcm{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
+    VkPhysicalDeviceShaderFloat8FeaturesEXT ff8{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT};
+    VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT fi64{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_IMAGE_ATOMIC_INT64_FEATURES_EXT};
+    VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR fcsd{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR};
+    VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    void** tail = &query.pNext;
+    auto chain = [&tail](void* s) {
+        *tail = s;
+        tail = reinterpret_cast<void**>(&reinterpret_cast<VkBaseOutStructure*>(s)->pNext);
+    };
+    if (fsr4_exts) {
+        chain(&f11);
+        chain(&f12);
+        chain(&f13);
+        chain(&fcm);
+        chain(&ff8);
+        chain(&fi64);
+        chain(&fcsd);
+    }
+    vkGetPhysicalDeviceFeatures2(physical_, &query);
+    const bool fsr4 =
+        fsr4_exts && f11.storageBuffer16BitAccess && f11.variablePointers &&
+        f11.variablePointersStorageBuffer && f12.shaderInt8 && f12.shaderFloat16 &&
+        f12.vulkanMemoryModel && f13.subgroupSizeControl && fcm.cooperativeMatrix &&
+        ff8.shaderFloat8 && ff8.shaderFloat8CooperativeMatrix && fcsd.computeDerivativeGroupLinear &&
+        fi64.shaderImageInt64Atomics && features.shaderInt16 && features.shaderInt64 &&
+        features.shaderStorageImageWriteWithoutFormat && features.shaderStorageImageExtendedFormats;
+
     std::vector<const char*> enabled{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     // Required by the specification whenever the device is a portability driver (MoltenVK).
     if (has_extension(device_exts, "VK_KHR_portability_subset"))
         enabled.push_back("VK_KHR_portability_subset");
+    if (fsr4) {
+        enabled.push_back("VK_KHR_cooperative_matrix");
+        enabled.push_back("VK_EXT_shader_float8");
+        enabled.push_back("VK_KHR_compute_shader_derivatives");
+        enabled.push_back("VK_EXT_shader_image_atomic_int64");
+        if (has_extension(device_exts, "VK_KHR_push_descriptor"))
+            enabled.push_back("VK_KHR_push_descriptor");
+    }
 #ifdef _WIN32
     // dreamcomp: sharing images with D3D11, for presenting through DXGI (dxgi_present.h).
     if (has_extension(device_exts, "VK_KHR_external_memory_win32") &&
@@ -191,6 +253,25 @@ bool Context::pick_device() {
     wanted.fragmentStoresAndAtomics = features.fragmentStoresAndAtomics;
     wanted.independentBlend = features.independentBlend;
     wanted.samplerAnisotropy = features.samplerAnisotropy;
+    if (fsr4) {
+        // dreamcomp: the FSR 4 provider's list (fsr4.h). f11..fcsd were queried above.
+        wanted.shaderInt16 = VK_TRUE;
+        wanted.shaderInt64 = VK_TRUE;
+        wanted.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+        wanted.shaderStorageImageExtendedFormats = VK_TRUE;
+        f11.storageBuffer16BitAccess = VK_TRUE;
+        f11.variablePointers = VK_TRUE;
+        f11.variablePointersStorageBuffer = VK_TRUE;
+        f12.shaderInt8 = VK_TRUE;
+        f12.shaderFloat16 = VK_TRUE;
+        f12.vulkanMemoryModel = VK_TRUE;
+        f13.subgroupSizeControl = VK_TRUE;
+        fcm.cooperativeMatrix = VK_TRUE;
+        ff8.shaderFloat8 = VK_TRUE;
+        ff8.shaderFloat8CooperativeMatrix = VK_TRUE;
+        fi64.shaderImageInt64Atomics = VK_TRUE;
+        fcsd.computeDerivativeGroupLinear = VK_TRUE;
+    }
 
     VkDeviceCreateInfo dci{};
     dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -198,11 +279,20 @@ bool Context::pick_device() {
     dci.pQueueCreateInfos = &qci;
     dci.enabledExtensionCount = static_cast<std::uint32_t>(enabled.size());
     dci.ppEnabledExtensionNames = enabled.data();
-    dci.pEnabledFeatures = &wanted;
+    if (fsr4) {
+        // The 1.0 features ride in the same chain (a pNext of VkPhysicalDeviceFeatures2 and
+        // pEnabledFeatures cannot both be given).
+        query.features = wanted;
+        dci.pNext = &query;
+        dci.pEnabledFeatures = nullptr;
+    } else {
+        dci.pEnabledFeatures = &wanted;
+    }
     if (vkCreateDevice(physical_, &dci, nullptr, &device_) != VK_SUCCESS) {
         error_ = "vkCreateDevice failed";
         return false;
     }
+    caps_.fsr4 = fsr4;
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
     return true;
 }

@@ -55,7 +55,7 @@ set(_spv_dir ${CMAKE_CURRENT_BINARY_DIR}/shaders)
 file(MAKE_DIRECTORY ${_spv_dir})
 set(_spv_headers)
 foreach(_shader triangle.vert triangle.frag geometry.vert geometry.frag present.vert present.frag
-                modvol.vert modvol.frag)
+                modvol.vert modvol.frag fsr4_depth.comp)
   string(REPLACE "." "_" _sym ${_shader})
   set(_out ${_spv_dir}/${_sym}.h)
   # glslc -mfmt=c emits a bare initialiser list; wrap it in a declaration so the header can just
@@ -83,10 +83,16 @@ add_library(dream_render_vk STATIC
   src/vk/offscreen.cpp
   src/vk/present.cpp
   src/vk/dxgi_present.cpp
+  src/vk/fsr4.cpp
 )
 add_dependencies(dream_render_vk dream_render_shaders)
-target_include_directories(dream_render_vk PUBLIC include PRIVATE ${_spv_dir})
+target_include_directories(dream_render_vk PUBLIC include PRIVATE ${_spv_dir}
+  third_party/ffx/api/include third_party/ffx/upscalers/include)
 target_link_libraries(dream_render_vk PUBLIC dream::render Vulkan::Vulkan SDL3::SDL3)
+if(NOT WIN32)
+  # dreamcomp: fsr4.cpp loads the FSR 4 provider (amd_fidelityfx_upscaler_vk.so) with dlopen.
+  target_link_libraries(dream_render_vk PRIVATE ${CMAKE_DL_LIBS})
+endif()
 if(WIN32)
   # dreamcomp: DXGI flip-model presentation (src/vk/dxgi_present.cpp).
   target_link_libraries(dream_render_vk PRIVATE d3d11 dxgi)

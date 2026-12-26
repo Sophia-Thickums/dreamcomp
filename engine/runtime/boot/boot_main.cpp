@@ -60,6 +60,7 @@
 #include "dream/render/interpolate.h"
 #include "dream/render/input_menu.h"
 #include "dream/render/overlay.h"
+#include "dream/render/vk/fsr4.h"
 #include "dream/render/vk/offscreen.h"
 #include "dream/render/vk/present.h"
 #include "dream/render/vk/renderer.h"
@@ -426,6 +427,13 @@ struct Live {
         std::printf("window: %s, drawing at %ux%u\n", window.context().caps().device_name.c_str(),
                     w, h);
         std::printf("window: presenting through %s\n", window.present_path().c_str());
+        // dreamcomp: FSR 4 upscaling (fsr4.h), --fsr4 or DREAM_FSR4=1: the rendered frame is
+        // upscaled to the size it is drawn on screen with AMD's ML upscaler. Without the device
+        // features or the provider library the run says so and keeps the ordinary present path.
+        if (fsr4_wanted)
+            fsr4_on = true;
+        if (const char* e = std::getenv("DREAM_FSR4"); e && *e && *e != '0')
+            fsr4_on = true;
         return true;
     }
 
@@ -559,6 +567,38 @@ struct Live {
         return window_open = window.poll();
     }
 
+    // dreamcomp: the rectangle of the window the presenter draws a picture in, as
+    // Presenter::draw_set works it out from the fit and shape in present_options(). The FSR 4
+    // upscaler produces its output at that size: it is what the player sees.
+    void fsr4_output_size(std::uint32_t& w, std::uint32_t& h) const {
+        const auto& opts = dream::render::vk::present_options();
+        const float image_aspect =
+            opts.display_aspect > 0.0f
+                ? opts.display_aspect
+                : static_cast<float>(offscreen.width()) / static_cast<float>(offscreen.height());
+        const VkExtent2D ext = window.extent();
+        const float target_aspect = static_cast<float>(ext.width) / static_cast<float>(ext.height);
+        float sx = 1.0f, sy = 1.0f;
+        switch (opts.fit) {
+            case dream::render::vk::PresentOptions::Fit::Letterbox:
+                if (target_aspect > image_aspect)
+                    sx = image_aspect / target_aspect;
+                else
+                    sy = target_aspect / image_aspect;
+                break;
+            case dream::render::vk::PresentOptions::Fit::Crop:
+                if (target_aspect > image_aspect)
+                    sy = target_aspect / image_aspect;
+                else
+                    sx = image_aspect / target_aspect;
+                break;
+            case dream::render::vk::PresentOptions::Fit::Stretch:
+                break;
+        }
+        w = static_cast<std::uint32_t>(static_cast<float>(ext.width) * sx + 0.5f);
+        h = static_cast<std::uint32_t>(static_cast<float>(ext.height) * sy + 0.5f);
+    }
+
     // Vertical blank: show what the video hardware would be scanning out, and read the keyboard.
     // Returns false when the user has closed the window.
     bool present(std::uint64_t frame, std::uint64_t guest_cycles) {
@@ -663,6 +703,36 @@ struct Live {
         const bool cpu_overlay = overlay_up && !overlay_px;
         const bool direct =
             from_renderer && !offscreen.readback && !show_fps && !menu.is_open() && !cpu_overlay;
+        // dreamcomp: FSR 4 upscaling (fsr4.h) when DREAM_FSR4=1 and the frame takes the direct
+        // path: the rendered frame is upscaled to the rectangle it is drawn in and presented
+        // from the upscaler's output instead.
+        bool fsr_active = false;
+        if (fsr4_on && direct && !fsr4_failed) {
+            std::uint32_t ow = 0, oh = 0;
+            fsr4_output_size(ow, oh);
+            if (ow < offscreen.width() || oh < offscreen.height()) {
+                // The upscaler only magnifies: a picture drawn smaller on screen than it was
+                // rendered keeps the presenter's own averaging.
+                if (!fsr4_size_warned) {
+                    fsr4_size_warned = true;
+                    std::printf(
+                        "window: FSR 4 upscaling off: the frame is drawn at %ux%u on screen, not "
+                        "larger than the %ux%u it is rendered at\n",
+                        ow, oh, offscreen.width(), offscreen.height());
+                }
+            } else if (fsr4.create(window.context(), offscreen.width(), offscreen.height(), ow,
+                                   oh)) {
+                fsr_active = true;
+                if (!fsr4_announced) {
+                    fsr4_announced = true;
+                    std::printf("window: FSR 4 upscaling %ux%u -> %ux%u\n", offscreen.width(),
+                                offscreen.height(), ow, oh);
+                }
+            } else {
+                fsr4_failed = true;
+                std::printf("window: FSR 4 upscaling unavailable: %s\n", fsr4.error().c_str());
+            }
+        }
         const std::uint32_t* source =
             direct ? nullptr : (from_renderer ? offscreen.pixels() : pixels.data());
         // Composited into the frame as it is handed to the GPU, so it costs no extra copy of the
@@ -670,7 +740,13 @@ struct Live {
         // are meant to produce the game's own pixels, which is what makes one comparable with
         // another and usable as a reference image.
         if (direct) {
-            // nothing to upload
+            // nothing to upload; the FSR 4 upscale, when on, is recorded here (outside the
+            // render pass, on the window's own command buffer)
+            if (fsr_active && !fsr4.dispatch(cmd, offscreen, fsr4_restart)) {
+                fsr_active = false;
+                std::printf("window: FSR 4 upscale failed: %s\n", fsr4.error().c_str());
+            }
+            fsr4_restart = !fsr_active;  // the next upscale starts the history afresh
         } else if (cpu_overlay && source) {
             // dreamcomp: an extension overlay blends into the frame, which means reading it back.
             // The staging buffer `decorate` hands over is write-combined on some GPUs (reads cost
@@ -723,10 +799,14 @@ struct Live {
         const VkRect2D scissor{{0, 0}, window.extent()};
         vkCmdSetViewport(cmd, 0, 1, &viewport);
         vkCmdSetScissor(cmd, 0, 1, &scissor);
-        if (direct)
-            presenter.draw_view(cmd, offscreen.sampled_view(), offscreen.width(), offscreen.height(),
-                                window.extent());
-        else
+        if (direct) {
+            if (fsr_active)
+                presenter.draw_view(cmd, fsr4.output_view(), fsr4.output_width(),
+                                    fsr4.output_height(), window.extent());
+            else
+                presenter.draw_view(cmd, offscreen.sampled_view(), offscreen.width(),
+                                    offscreen.height(), window.extent());
+        } else
             presenter.draw(cmd, window.extent());
         if (overlay_px)
             overlay_presenter.draw(cmd, window.extent());
@@ -1093,6 +1173,14 @@ struct Live {
     std::chrono::steady_clock::time_point last_present{};
     dream::render::vk::Presenter presenter;
     dream::render::vk::Presenter overlay_presenter;  // dreamcomp: the in-game menu layer
+    // dreamcomp: FSR 4 upscaling (fsr4.h), DREAM_FSR4=1.
+    bool fsr4_on = false;
+    bool fsr4_wanted = false;   // --fsr4, set before start()
+    bool fsr4_failed = false;   // create() said no: the ordinary present path for the run
+    bool fsr4_restart = true;   // the next upscale starts the temporal history afresh
+    bool fsr4_announced = false;
+    bool fsr4_size_warned = false;  // the window is not larger than the rendered frame
+    dream::render::vk::Fsr4 fsr4;
     std::uint32_t overlay_w = 0, overlay_h = 0;
     bool overlay_dirty = true;
     dream::render::DisplayList decoder;
@@ -1632,6 +1720,7 @@ void usage(const char* argv0, std::FILE* out) {
         "  --replay-self-check    check the replay harness against itself\n"
         "  --replay-only ADDR     restrict the replay check to one function\n"
         "  --validation           turn on Vulkan validation layers\n"
+        "  --fsr4                 upscale the window's picture with FSR 4 (fsr4.h)\n"
         "  --framebuffer-writeback  write rendered frames back into video memory\n",
         argv0);
     for (auto* e : dream::host::extensions()) e->usage(out);
@@ -1756,6 +1845,9 @@ int main(int argc, char** argv) {
     // --scale N draws the geometry at N times the guest's resolution; the frame is resampled back
     // into the guest's framebuffer, so the guest never learns its screen changed size.
     bool window_mode = false, validation = false, unthrottled = false, writeback = false;
+    // --fsr4 (dreamcomp): FSR 4 upscaling in the window (fsr4.h); also DREAM_FSR4=1 in the
+    // environment. Needs the device features and a FidelityFX provider library (fsr4.cpp).
+    bool fsr4 = false;
     // --fps: start with the on-screen counter showing. F10 toggles it either way; this only
     // decides where it starts, so a run nobody is sitting at still records the figure.
     bool start_with_fps = false;
@@ -1881,6 +1973,8 @@ int main(int argc, char** argv) {
             window_mode = true;
         else if (!std::strcmp(argv[i], "--validation"))
             validation = true;
+        else if (!std::strcmp(argv[i], "--fsr4"))
+            fsr4 = true;
         else if (!std::strcmp(argv[i], "--unthrottled"))
             unthrottled = true;
         else if (!std::strcmp(argv[i], "--framebuffer-writeback"))
@@ -2309,6 +2403,7 @@ int main(int argc, char** argv) {
     if (window_mode) {
         live = std::make_unique<Live>(sys.memory, pvr);
         live->writeback = writeback;
+        live->fsr4_wanted = fsr4;
         live->interpolate = interpolate_frames || interpolate_auto;
         live->interpolate_only_above_60 = interpolate_auto && !interpolate_frames;
         live->pace_interpolation = !unthrottled;

@@ -904,6 +904,15 @@ std::string MenuUi::tab_graphics() {
                        esc(scale_label(scale, draft_aspect(), anam)) +
                        (draft_expanded() ? " at 16:9; the width follows the window" : ""),
                    true);  // live: the render target is rebuilt at the next vblank
+    s += row_radio("upscaler", "Upscaler", {{"off", "Off"}, {"fsr4", "FSR 4"}},
+                   draft_.get("upscaler", "off") == "fsr4" ? "fsr4" : "off",
+                   "<b>FSR 4</b> is AMD's machine-learning upscaler: the frame the Resolution "
+                   "above renders is rebuilt at the size it is drawn on the screen.<br/><br/>It "
+                   "needs a graphics card and driver that can run it and the FSR 4 provider "
+                   "library (amd_fidelityfx_upscaler_vk.so) beside the game. Without them, or "
+                   "when the picture is not drawn larger on screen than it is rendered, the "
+                   "game keeps its own scaling.",
+                   false);
     // As in the N64 recomps: the original 4:3 picture, or the view widened to the window.
     s += row_radio("aspect", "Aspect ratio", {{"original", "Original"}, {"expanded", "Expanded"}},
                    ws && draft_expanded() ? "expanded" : "original",

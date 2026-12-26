@@ -63,6 +63,7 @@ Start Game. Keys in use:
 | `sharp_2d` | `true` (default) / `false` | 1:1 2D quads point sampled when upscaled ([HUD.md](HUD.md) "Sharp 2D") |
 | `texture_pack` | directory, `off`, unset = `<settings dir>/textures` if present | `--texture-pack` ([TEXTURE-PACKS.md](TEXTURE-PACKS.md)) |
 | `dump_textures` | `true`/`false` | `--dump-textures <settings dir>/texture_dump` |
+| `upscaler` | `off` (default), `fsr4` | `--fsr4` ([UPSCALING.md](UPSCALING.md)) |
 | `mods` | `name1,name2` (first wins) | `--mod <settings dir>/mods/<name>` each ([MODS.md](MODS.md)) |
 
 Command-line flags override for one run and are only
