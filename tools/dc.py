@@ -100,11 +100,15 @@ def port_info(port: str) -> dict:
     local_path = os.path.join(port, ".dreamcomp", "local.json")
     local = json.load(open(local_path)) if os.path.exists(local_path) else {}
     exe_candidates = glob.glob(os.path.join(port, "build", "game", f"*{EXE}"))
-    # On Linux `*` also matches the generated .cpp and cmake_install.cmake beside the binary;
-    # the executable is the file with the execute bit set (Heavy Metal: Geomatrix, 2026-12-25).
+    # On Linux `*` also matches the generated .cpp and cmake_install.cmake beside the binary,
+    # and anything else with the execute bit (a library a port loads at run time, e.g. the
+    # FSR 4 provider .so): the port's own executable is the one named after the port folder.
     exe = next((e for e in exe_candidates
-                if os.path.isfile(e) and (e.endswith(".exe") if IS_WIN else os.access(e, os.X_OK))),
-               None)
+                if os.path.basename(e) == os.path.basename(port) and os.path.isfile(e)), None)
+    if exe is None:
+        exe = next((e for e in exe_candidates
+                    if os.path.isfile(e) and (e.endswith(".exe") if IS_WIN else os.access(e, os.X_OK))),
+                   None)
     return {"dir": port, "id": gid, "toml": tomls[0], "local": local, "local_path": local_path, "exe": exe}
 
 
