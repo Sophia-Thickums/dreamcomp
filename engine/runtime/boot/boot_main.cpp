@@ -2552,7 +2552,10 @@ int main(int argc, char** argv) {
                             auto snap = [&](std::chrono::steady_clock::time_point t) {
                                 const double k = std::round(static_cast<double>((t - vb).count()) /
                                                             static_cast<double>(per.count()));
-                                return vb + per * static_cast<long long>(k);
+                                // Keep the duration's own rep: long long here made the time_point
+                                // differ from sync.target's and the ternary below failed to
+                                // compile on GCC 16 (Heavy Metal: Geomatrix, 2026-12-25).
+                                return vb + per * static_cast<std::chrono::steady_clock::duration::rep>(k);
                             };
                             const auto budget = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                                 sync.budget(period));

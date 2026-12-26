@@ -1064,7 +1064,15 @@ private:
                 break;
         }
         out << "    }\n";
-        if (slot_labels_.count(pc + 2)) {
+        if (slot_labels_.count(pc + 2) && blocks_.count(pc + 2)) {
+            // A branch discovered the slot as a block of its own before its owning branch was
+            // decoded (Heavy Metal: Geomatrix, 0x0c070b0e): the block is emitted next, runs the
+            // slot instruction and falls through, as the copy below would. The not-taken path of
+            // the owning branch has run the slot already and must skip that block. Upstream
+            // dream-recomp 51ca276.
+            if (blocks_.count(pc + 4))
+                out << "    goto " << label(pc + 4) << ";\n";
+        } else if (slot_labels_.count(pc + 2)) {
             // Another branch targets this slot: entering here executes the slot instruction as an
             // ordinary instruction and falls through to pc+4. The not-taken path of the owning
             // branch skips this copy.
