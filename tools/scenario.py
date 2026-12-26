@@ -64,6 +64,15 @@ def jgr_play_press():
 
 # Per port id: name -> (frames, press, default shots, what it covers).
 PORT_SCENARIOS = {
+    "geomatrix": {
+        "boot": (4600, "start@700", "400,1200,3000,4500",
+                 "memory-card notice, credits, group cards, title (PRESS START BUTTON)"),
+        "play": (13200, "start@700,start@6100,start@7400,a@9500,a@12100",
+                 "7200,11200,11800,12400,13000",
+                 "TIME RANKING menu, MODE SELECT, character/stage select, ROUND 1, the fight"),
+        "attract": (7000, "", "1200,2000,3000,4000,5000,6000,7000",
+                    "no input: credits, group cards, title, VS screen, demo fight"),
+    },
     "jetgrindradio": {
         "boot": (3000, "start@600,start@900", "300,900,1200,1500,1800,2100,2700",
                  "VMU notice, SEGA and CRI logos, graffiti notice, loading, title flyby"),
