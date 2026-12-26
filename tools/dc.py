@@ -24,6 +24,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -205,6 +206,17 @@ def cmd_setup(a) -> int:
     if want and got != want:
         sys.exit(f"boot binary SHA-1 {got} does not match this port ({want}): wrong release or revision")
     print(f"boot binary verified: sha1 {got}")
+    # Overlay files named in [[relocations]] (`file = "..."`): code the game loads from a disc
+    # file into RAM at run time. Extracted beside the boot binary for the translator; at run
+    # time the game reads them off the disc image itself.
+    for rel in re.findall(r'^\s*file\s*=\s*"([^"]+)"', from_toml, re.M):
+        with open_image(disc) as img:
+            overlay = Iso9660(img).read_path(os.path.basename(rel))
+        path = os.path.join(info["dir"], "game", rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(overlay)
+        print(f"overlay {os.path.basename(rel)}: {len(overlay)} bytes -> {path}")
     info["local"]["disc"] = disc
     save_local(info)
     print(f"disc path remembered in {info['local_path']}")

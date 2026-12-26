@@ -15,6 +15,10 @@ namespace dream::translator {
 struct Relocation {
     std::uint32_t source = 0;  // link-space address of the first byte copied
     std::uint32_t size = 0;
+    // Or `file`: a file extracted from the disc beside the boot binary (path relative to the
+    // config's directory), e.g. code the program loads into RAM from a disc file at run time.
+    // `size` 0 then means the whole file.
+    std::string file;
     std::uint32_t dest = 0;              // address the copy executes at
     std::vector<std::uint32_t> entries;  // discovery seeds inside the copy (`entry` or `entries`)
     bool no_fold =

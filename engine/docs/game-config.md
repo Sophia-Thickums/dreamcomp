@@ -78,6 +78,24 @@ release fault). Signatures cover the function's own extent, never its literal po
 `<id>_reloc_<dest>_2`, `_3`, ... with function names suffixed to keep them distinct; the game's
 CMakeLists derives the same unit names from the TOML.
 
+### Code loaded from a disc file (`file = "..."`)
+
+Some titles copy code out of a data file into RAM and run it there, at an address the boot image
+never held (Heavy Metal: Geomatrix loads `demo.bin` to `0x0C418000`). Give the entry the extracted
+file instead of an image `source`:
+
+```toml
+[[relocations]]
+file = "extracted/fs/DEMO.BIN"   # relative to the config's directory; `tools/dc.py setup` extracts it
+dest = 0x8C418000
+entries = [0x8C418180]          # the entry the program jumps to
+```
+
+`size` is optional and defaults to the whole file. The bytes are translated as if they stood at
+`dest`; the runtime dispatches calls into that RAM the same way as any other function. The game
+must load the file to the address `dest` names, or the call never matches a translation (the dev
+interpreter takes it, and the untranslated-target report says so).
+
 ## Symbols file (`symbols.tsv`)
 
 Tab-separated `address<TAB>name<TAB>source`, `#` comments, hand-editable. Produce it from a Ghidra

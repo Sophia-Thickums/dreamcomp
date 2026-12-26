@@ -133,10 +133,21 @@ bool finish(const toml::table& t, const std::filesystem::path& dir, GameConfig& 
             }
             Relocation r;
             const toml::table& rv = *rt;  // GCC finds node_view(const table&) ambiguous
-            if (!get_u32(rv["source"], "relocations.source", r.source, error, true) ||
-                !get_u32(rv["size"], "relocations.size", r.size, error, true) ||
+            if (!get_str(rv["file"], "relocations.file", r.file, error, false) ||
                 !get_u32(rv["dest"], "relocations.dest", r.dest, error, true))
                 return false;
+            // `source` (bytes inside the boot image) or `file` (a disc file extracted beside the
+            // boot binary): one of the two says where the code comes from.
+            if (r.file.empty()) {
+                if (!get_u32(rv["source"], "relocations.source", r.source, error, true) ||
+                    !get_u32(rv["size"], "relocations.size", r.size, error, true))
+                    return false;
+            } else if (rv["source"]) {
+                error = "relocations: give source or file, not both";
+                return false;
+            } else if (!get_u32(rv["size"], "relocations.size", r.size, error, false)) {
+                return false;
+            }
             std::uint32_t en = 0;
             if (rv["entry"]) {
                 if (!get_u32(rv["entry"], "relocations.entry", en, error, true))

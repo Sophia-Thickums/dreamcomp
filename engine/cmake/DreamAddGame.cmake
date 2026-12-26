@@ -85,11 +85,19 @@ function(dream_add_game id)
     set(_symbols ${_dir}/symbols.tsv)
   endif()
 
+  # Extracted files a [[relocations]] entry reads its bytes from (`file = "..."`): the translation
+  # depends on them too.
+  string(REGEX MATCHALL "file[ \t]*=[ \t]*\"[^\"]+\"" _relfiles "${_toml}")
+  foreach(f IN LISTS _relfiles)
+    string(REGEX REPLACE "^file[ \t]*=[ \t]*\"([^\"]+)\"$" "\\1" f "${f}")
+    list(APPEND _extra_deps ${_dir}/${f})
+  endforeach()
+
   separate_arguments(DREAM_TRANSLATE_EXTRA_FLAGS)
   add_custom_command(
     OUTPUT ${_units} ${_headers}
     COMMAND dream-translate game --config ${_toml_path} --out-dir ${_gen} ${DREAM_TRANSLATE_EXTRA_FLAGS}
-    DEPENDS dream-translate ${_toml_path} ${_symbols} ${_bin}
+    DEPENDS dream-translate ${_toml_path} ${_symbols} ${_bin} ${_extra_deps}
     COMMENT "Translating ${ARG_TITLE}"
     VERBATIM)
 

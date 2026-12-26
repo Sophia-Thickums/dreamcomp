@@ -538,15 +538,35 @@ int cmd_game(int argc, char** argv) {
     // CMakeLists derives the same names from the TOML.
     std::map<std::uint32_t, int> dest_count;
     for (const auto& rel : cfg.relocations) {
-        const std::uint32_t off = rel.source - img.base;
-        if (rel.source < img.base || off + rel.size > img.bytes.size()) {
-            std::fprintf(stderr, "relocation source 0x%08x+0x%x is outside the image\n", rel.source,
-                         rel.size);
-            return 2;
-        }
         dream::translator::Image view;
         view.base = (rel.dest & 0x1FFFFFFFu) | (cfg.link_address & 0xE0000000u);
-        view.bytes.assign(img.bytes.begin() + off, img.bytes.begin() + off + rel.size);
+        if (!rel.file.empty()) {
+            // Code the program loads from a disc file into RAM (an overlay): the bytes come from
+            // the file extracted beside the boot binary, not from the boot image.
+            const std::filesystem::path path = cfg.dir / rel.file;
+            std::ifstream in(path, std::ios::binary);
+            if (!in) {
+                std::fprintf(stderr, "cannot read relocation file %s\n", path.string().c_str());
+                return 2;
+            }
+            view.bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            if (rel.size != 0) {
+                if (rel.size > view.bytes.size()) {
+                    std::fprintf(stderr, "relocation file %s: size 0x%x beyond its %zu bytes\n",
+                                 path.string().c_str(), rel.size, view.bytes.size());
+                    return 2;
+                }
+                view.bytes.resize(rel.size);
+            }
+        } else {
+            const std::uint32_t off = rel.source - img.base;
+            if (rel.source < img.base || off + rel.size > img.bytes.size()) {
+                std::fprintf(stderr, "relocation source 0x%08x+0x%x is outside the image\n",
+                             rel.source, rel.size);
+                return 2;
+            }
+            view.bytes.assign(img.bytes.begin() + off, img.bytes.begin() + off + rel.size);
+        }
         char stem[80];
         const int nth = ++dest_count[rel.dest];
         if (nth == 1)
