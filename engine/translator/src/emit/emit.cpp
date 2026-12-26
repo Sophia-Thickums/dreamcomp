@@ -291,8 +291,11 @@ public:
             // the continuation too, or the landing pad simply returns from the function with
             // its pushes still on the stack (16 bytes low, PR popped from a local).
             const std::uint32_t lp = last_pc(start);
+            // If the slot is a block of its own, the branch's own guard below already sends the
+            // not-taken path past that block — a continuation here would be dead code.
             const bool slot_falls_through =
-                sh4::has_delay_slot(at(lp).op) && slot_labels_.count(lp + 2);
+                sh4::has_delay_slot(at(lp).op) && slot_labels_.count(lp + 2) &&
+                !blocks_.count(lp + 2);
             if (!ends_in_transfer_.at(start) || is_conditional_branch(last_op(start)) ||
                 slot_falls_through) {
                 auto next = std::next(it);
@@ -1088,8 +1091,15 @@ private:
             // slot instruction and falls through, as the copy below would. The not-taken path of
             // the owning branch has run the slot already and must skip that block. Upstream
             // dream-recomp 51ca276.
-            if (blocks_.count(pc + 4))
+            if (blocks_.count(pc + 4)) {
                 out << "    goto " << label(pc + 4) << ";\n";
+            } else {
+                // pc+4 is not a block start. Falling through would enter the slot's own block and
+                // run the slot a second time, so continue at pc+4 directly and record the case.
+                note(pc, ins, "delay slot is a block of its own but pc+4 is not a block; "
+                              "continuing at pc+4 by hand");
+                out << "    " << call_target_expr(pc + 4) << " return;\n";
+            }
         } else if (slot_labels_.count(pc + 2)) {
             // Another branch targets this slot: entering here executes the slot instruction as an
             // ordinary instruction and falls through to pc+4. The not-taken path of the owning

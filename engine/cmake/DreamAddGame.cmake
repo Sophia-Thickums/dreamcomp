@@ -85,10 +85,12 @@ function(dream_add_game id)
     set(_symbols ${_dir}/symbols.tsv)
   endif()
 
-  # Extracted files a [[relocations]] entry reads its bytes from (`file = "..."`): the translation
-  # depends on them too.
-  string(REGEX MATCHALL "file[ \t]*=[ \t]*\"[^\"]+\"" _relfiles "${_toml}")
+  # Extracted files a [[relocations]] entry reads its bytes from (`file = "..."` at the start of
+  # a line): the translation depends on them too. Anchored so a comment or a key ending in
+  # `file` (symbols_file = ...) is not picked up.
+  string(REGEX MATCHALL "(^|\n)[ \t]*file[ \t]*=[ \t]*\"[^\"]+\"" _relfiles "${_toml}")
   foreach(f IN LISTS _relfiles)
+    string(STRIP "${f}" f)
     string(REGEX REPLACE "^file[ \t]*=[ \t]*\"([^\"]+)\"$" "\\1" f "${f}")
     list(APPEND _extra_deps ${_dir}/${f})
   endforeach()
