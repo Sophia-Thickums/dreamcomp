@@ -293,6 +293,14 @@ void Bios::gd_start_read() {
     gd_.read_remaining = gd_.read_total = gd_.params[1];
     gd_.read_dest = gd_.params[2];
     gd_.result[2] = gd_.result[3] = 0;
+    // DREAM_TRACE_LOADER=1: one line per GD-ROM read request — the loader tracer's input (which
+    // disc range is copied to which RAM address). tools/loader_trace.py in the port turns it into
+    // [[relocations]] candidates.
+    static const bool trace_loader = std::getenv("DREAM_TRACE_LOADER") != nullptr;
+    if (trace_loader)
+        std::fprintf(stderr, "loader: frame %llu fad %u sectors %u dest 0x%08x\n",
+                     static_cast<unsigned long long>(sys_.spg.frames()), gd_.params[0],
+                     gd_.params[1], gd_.params[2]);
     sys_.sched.request(gd_event_, gd_ticks());
 }
 
