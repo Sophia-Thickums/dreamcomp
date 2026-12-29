@@ -28,3 +28,16 @@ One section per port: paths, commands, keys, status. Skills read this instead of
 | Standard script | `--press start@600,start@900` → title flyby (~frame 2100), "PRESS START BUTTON" |
 | Not translated | `2_DP.BIN` (Dream Passport 2 browser for the online features) |
 | Status | 2026-10-06: boots, `scenario.py play --port jetgrindradio` reaches Gum's tutorial and skates the first street (0 untranslated / 0 unmapped); widescreen to 21:9 with the HUD corrected (polygon rule + one override); idle skip; translated = interpreted at attract frame 10040. Not yet: compared with Flycast, listened to by Daniel, played past the tutorial. Plan: the port's docs/PLAN.md |
+
+## Heavy Metal: Geomatrix (USA) — `heavy-metal-geomatrix-recomp`
+
+| | |
+|---|---|
+| Local repo | `ports/heavy-metal-geomatrix-recomp` (branch `main`; no GitHub remote yet) |
+| Disc | USA T1223N V1.001 (2001-07-30); boot `1ST_READ.BIN` 1,228,001 bytes, SHA-1 `ba6b00e10fe63bf9dfbf65522fce796ff1bfb558` (pin `sha1_1st_read`) |
+| Build | `python3 tools/dc.py build ports/heavy-metal-geomatrix-recomp` → `build/game/heavy-metal-geomatrix-recomp` |
+| Run | `python3 tools/dc.py run ports/heavy-metal-geomatrix-recomp --window` (or double-click → launcher window) |
+| Settings | `~/.config/dreamcomp/geomatrix/settings.ini`, VMU `vmu_a1.bin` beside it; mods in `~/.config/dreamcomp/geomatrix/mods/` |
+| Standard script | `--press start@700` → memory-card screen, title, menus; `python3 tools/check_port.py` runs the 13200-frame play route twice and compares write hashes |
+| Port flags | `--fsr4` / launcher Upscaler row (`upscaler = fsr4`), `--mod DIR`, `--scale N`, `--dump-ram`, `--write-log` |
+| Status | 2026-12-28: boots to title, menus and the scripted play route with 0 untranslated / 0 unmapped; FSR 4 optional (fsr4up-vk provider `.so` beside the exe); launcher tabs General/Controls/Graphics/Sound/Mods present (`--launcher-screenshot`). Model/texture overhaul lane open — see the port's `docs/ROADMAP.md`; launcher rule (owner, 2026-12-28): every enhancement must be in the launcher and the launcher shippable |
