@@ -90,7 +90,15 @@ public:
     // freed exactly as the decoded one would be, and the next decode looks it up again.
     TextureReplacer& replacer() noexcept { return replacer_; }
 
+    // Decoded textures doubled this many times before upload (dreamcomp, texture_upscale.h):
+    // 0 off, 1 = 2x, 2 = 4x. Movies, render targets, textures over 512 texels and those whose
+    // memory keeps changing stay as they are, and the 4x step stops at 1024.
+    unsigned upscale_steps = 0;
+    std::uint32_t upscaled = 0;
+    double upscale_ms = 0;
+
 private:
+    std::unordered_map<std::uint64_t, std::uint32_t> decodes_;  // per key, while upscaling
     // HostBuffer owns a mapping, so an Entry moves but never copies.
     struct Entry {
         Entry() = default;

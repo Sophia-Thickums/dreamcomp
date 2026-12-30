@@ -1,4 +1,5 @@
 // See texture_cache.h.
+#include "dream/render/texture_upscale.h"
 #include "dream/render/vk/texture_cache.h"
 
 #include "dream/render/png.h"
@@ -443,11 +444,32 @@ VkDescriptorSet TextureCache::get(VkCommandBuffer cmd, std::uint32_t tcw, std::u
             }
         }
     }
+    // A replacement for a mipmapped texture gets a chain of its own (dreamcomp): without one it
+    // shimmers where the original did not.
+    std::vector<std::vector<std::uint32_t>> replacement_mips;
+    if (replacement && e.info.mipmapped && !std::getenv("DREAM_NO_MIPMAPS"))
+        replacement_mips = mip_chain(replacement->pixels, replacement->width, replacement->height, 8);
+    // Larger versions of the texture on top of its own levels (dreamcomp). Seen from far enough
+    // away the original texels are used, exactly as before.
+    std::uint32_t top_w = e.info.width, top_h = e.info.height;
+    if (upscale_steps && !replacement && !e.info.stride && e.info.format != PixelFormat::Yuv422 &&
+        std::max(top_w, top_h) <= 512 && !rendered_into(e.info) && ++decodes_[key] <= 4) {
+        const auto t0 = std::chrono::steady_clock::now();
+        for (unsigned i = 0; i < upscale_steps && std::max(top_w, top_h) <= 512; ++i) {
+            auto larger = upscale_2x(pixels, top_w, top_h, tiled, i == 0);
+            mips.insert(mips.begin(), std::move(pixels));
+            pixels = std::move(larger);
+            top_w *= 2, top_h *= 2;
+        }
+        ++upscaled;
+        upscale_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    }
     const auto t_upload = std::chrono::steady_clock::now();
     const bool uploaded =
         replacement
-            ? upload(cmd, e, replacement->pixels, replacement->width, replacement->height)
-            : upload(cmd, e, pixels, e.info.width, e.info.height, mips.empty() ? nullptr : &mips);
+            ? upload(cmd, e, replacement->pixels, replacement->width, replacement->height,
+                     replacement_mips.empty() ? nullptr : &replacement_mips)
+            : upload(cmd, e, pixels, top_w, top_h, mips.empty() ? nullptr : &mips);
     upload_ns += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                                 std::chrono::steady_clock::now() - t_upload)
                                                 .count());

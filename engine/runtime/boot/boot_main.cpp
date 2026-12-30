@@ -1673,6 +1673,8 @@ void usage(const char* argv0, std::FILE* out) {
         "  --soft-clip            round loud peaks off instead of the console's hard clipping\n"
         "  --texture-pack DIR     replace textures with DIR/**/*_<hash>.png (with --window;\n"
         "                         dreamcomp docs/TEXTURE-PACKS.md)\n"
+        "  --texture-upscale N    2 or 4: the game's own textures resampled larger along their\n"
+        "                         edges as they are loaded (with --window)\n"
         "  --dump-textures DIR    write each distinct texture once as DIR/<w>x<h>_<fmt>_<hash>.png\n"
         "  --flash FILE           a 128 KB console flash image; without it one is synthesised\n"
         "                         Created, blank and formatted, if the path does not exist. A "
@@ -1872,6 +1874,7 @@ int main(int argc, char** argv) {
     // --texture-pack DIR / --dump-textures DIR (dreamcomp): replacement packs and the dump that
     // authors them, both keyed by the content hash in render/texture_pack.h.
     std::string texture_pack, dump_textures;
+    unsigned texture_upscale = 0;  // --texture-upscale N (dreamcomp, render/texture_upscale.h)
     // --rtc-seed N: a fixed console clock, so two runs of the same build do the same thing and can
     // be compared. Any non-zero value will do; the number itself only changes the date a title
     // shows.
@@ -2034,6 +2037,10 @@ int main(int argc, char** argv) {
                 log_count = std::strtoull(colon + 1, nullptr, 0);
         } else if (!std::strcmp(argv[i], "--texture-pack") && i + 1 < argc)
             texture_pack = argv[++i];
+        else if (!std::strcmp(argv[i], "--texture-upscale") && i + 1 < argc) {
+            const int n = std::atoi(argv[++i]);
+            texture_upscale = n >= 4 ? 2u : n >= 2 ? 1u : 0u;
+        }
         else if (!std::strcmp(argv[i], "--dump-textures") && i + 1 < argc)
             dump_textures = argv[++i];
         else if (!std::strcmp(argv[i], "--render-aspect") && i + 1 < argc)
@@ -2468,6 +2475,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "window: %s\n", live->error.c_str());
             return 2;
         }
+        live->renderer.textures().upscale_steps = texture_upscale;
         auto& replacer = live->renderer.textures().replacer();
         if (!texture_pack.empty()) {
             std::string err;
@@ -3172,6 +3180,9 @@ int main(int argc, char** argv) {
             static_cast<unsigned long long>(live->written_back), live->renderer.textures().decoded,
             live->renderer.textures().failed, live->renderer.textures().overwritten,
             static_cast<unsigned long long>(live->palette_changes));
+        if (const auto& t = live->renderer.textures(); t.upscaled)
+            std::printf("textures: %u upscaled, %.1f ms each on average\n", t.upscaled,
+                        t.upscale_ms / t.upscaled);
         if (const auto& r = live->renderer.textures().replacer(); r.active())
             std::printf(
                 "textures: %llu hashed (%.1f ms), %u replaced from the pack (%u failed to load, "

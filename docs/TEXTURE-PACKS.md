@@ -94,11 +94,15 @@ decoded texture drops a replaced one the same way, and the next use hashes the b
   memory (an existing engine limitation, `engine/docs/runtime-render.md`); when it re-decodes, the
   replacement follows the new hash.
 
-**Mipmaps.** The engine currently uploads only the top level of every texture (no mip chain), and
-a replacement is uploaded the same way: one level, sampled with the filter the game asked for. A
-4x replacement on a distant polygon can therefore shimmer exactly as an upscaled original would.
-Generating a chain for both is a renderer change for later; the hash already covers only the top
-level, so packs will not change when it happens.
+**Mipmaps.** Mipmapped textures are uploaded with their own levels. A replacement for one gets a
+chain made from its image (2x2 averages, colours weighted by alpha, down to 8 texels). An untouched
+dump used as a pack is therefore not pixel-identical where such a texture is minified: Heavy Metal:
+Geomatrix fight frames differ by 3.5-3.9 levels on average (12-15 without the chain); inference: the
+rest is the artists' own, sharper levels.
+
+**No pack, sharper originals.** `--texture-upscale 2|4` (engine `texture_upscale.h`) doubles the
+decoded textures along their edges and keeps the originals as the lower levels. A port offers it
+through `PortInfo::prepare`. A replacement takes precedence over it.
 
 ### Costs
 
@@ -176,7 +180,6 @@ r | g<<8 | b<<16 | a<<24), hashes to `967a9300f1a8c520`.
 - No pack manifest yet (`engine/docs/future-enhancements.md` §3 asks for one naming the scheme
   version); version 1 is implied. When a manifest arrives, a pack without one means version 1.
 - Animated palettes: one file per palette state (see above).
-- No mip chain for originals or replacements (see above).
 - Each cache entry keeps its upload staging buffer, so a 4x replacement costs its size in host
   memory as well as on the GPU while it is resident.
 - Replacements are loaded synchronously the first time they are needed; a very large pack can
