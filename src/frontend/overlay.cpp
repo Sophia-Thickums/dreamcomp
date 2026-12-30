@@ -119,7 +119,7 @@ struct Overlay::Impl {
     std::vector<std::function<void()>> guest_actions;  // run on the game thread
     DrawMode want;
     Image front;
-    bool want_open = false, want_hud = false, stop = false;
+    bool want_open = false, want_hud = false, want_quit = false, stop = false;
     std::uint64_t vblank_frame = 0;
     bool shot_pending = false;
     std::string pending_shot;
@@ -209,14 +209,16 @@ struct Overlay::Impl {
                 break;
             std::deque<SDL_Event> evs;
             evs.swap(events);
-            const bool do_open = want_open, do_hud = want_hud;
-            want_open = want_hud = false;
+            const bool do_open = want_open, do_hud = want_hud, do_quit = want_quit;
+            want_open = want_hud = want_quit = false;
             const DrawMode mode = want;
             const std::uint64_t frame = vblank_frame;
             lock.unlock();
             if (do_hud)
                 open_hud(hud_list.load());
             work(evs, do_open, mode, frame);
+            if (do_quit && ui && open.load())
+                ui->ask_quit();
             lock.lock();
         }
     }
@@ -324,6 +326,13 @@ struct Overlay::Impl {
             post([] {
                 if (dream::host::host_controls().quit)
                     dream::host::host_controls().quit();
+            });
+        };
+        host.to_launcher = [this] {
+            std::printf("overlay: back to the launcher\n");
+            post([this] {
+                if (ctx.to_launcher)
+                    ctx.to_launcher();
             });
         };
         host.open_bindings = [this] {
@@ -622,14 +631,21 @@ struct Overlay::Impl {
                              !ev.key.repeat;
             const bool select = ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
                                 ev.gbutton.button == SDL_GAMEPAD_BUTTON_BACK;
-            if (!esc && !select)
+            // The pad's Guide / PS / Home button: straight to the quit question, where a second
+            // press (or A) goes back to the launcher.
+            const bool guide = ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+                               ev.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE;
+            if (!esc && !select && !guide)
                 return false;
-            std::printf("overlay: opened by %s\n", esc ? "Escape" : "a pad's Select/Back");
+            std::printf("overlay: opened by %s\n", esc      ? "Escape"
+                                                   : guide ? "a pad's Guide button"
+                                                           : "a pad's Select/Back");
             open = true;  // the game's input stops at once; the first image follows
             shown = Image{};  // never show the panel as it was when last closed
             {
                 std::lock_guard<std::mutex> lock(q);
                 want_open = true;
+                want_quit = guide;
                 events.clear();
             }
             cv.notify_one();

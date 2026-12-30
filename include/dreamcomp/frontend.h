@@ -62,6 +62,8 @@ struct OverlayContext {
     const PortInfo* port = nullptr;
     std::filesystem::path config, exe_dir;
     std::string version;
+    // Ends the game and opens the launcher again (game thread; docs/FRONTEND.md).
+    std::function<void()> to_launcher;
     std::function<void()> applied;  // after Apply: re-read the settings that apply live
     // The F1 HUD editor (docs/HUD.md). hud_watch starts/stops the per-frame snapshots,
     // hud_snapshot copies the newest (false: none yet); hud_edit and hud_save must be called on

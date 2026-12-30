@@ -24,8 +24,9 @@ constexpr const char* kTabs[][2] = {{"general", "General"},
                                     {"controls", "Controls"},
                                     {"graphics", "Graphics"},
                                     {"sound", "Sound"},
-                                    {"mods", "Mods"}};
-constexpr int kTabCount = 5;
+                                    {"mods", "Mods"},
+                                      {"online", "Online"}};
+constexpr int kTabCount = 6;  // the last, Online, only for ports that fill it (tab_count())
 
 // PromptFont code points, the same table RecompFrontend uses (recompinput/src/input_types.cpp):
 // Xbox-style face buttons, whatever the pad.
@@ -378,7 +379,7 @@ void MenuUi::show(const std::string& screen) {
 }
 
 void MenuUi::open_panel(const std::string& tab) {
-    for (int i = 0; i < kTabCount; ++i)
+    for (int i = 0; i < tab_count(); ++i)
         if (tab == kTabs[i][0])
             tab_ = i;
     if (!panel_ && mode_ == Mode::Pregame)
@@ -668,6 +669,7 @@ std::string MenuUi::tab_general() {
                    "<b>Exact 59.94 Hz</b> keeps the console's timing; a 60 Hz screen then shows "
                    "one frame twice about every 17 seconds.",
                    false);
+    s += port_rows("general");
     s += row_button("r-about", "readme", "About", "Read me", kAboutText);
     return s;
 }
@@ -949,6 +951,7 @@ std::string MenuUi::tab_graphics() {
                        "Expanded aspect ratio.",
                        true, {wide, wide});
     }
+    s += port_rows("graphics");
     return s;
 }
 
@@ -962,11 +965,66 @@ std::string MenuUi::tab_sound() {
                    "hits clip, which you hear as crackle.<br/><br/><b>Softened</b> rounds those "
                    "peaks off smoothly instead. Everything below them is unchanged.",
                    true);
+    s += port_rows("sound");
+    return s;
+}
+
+const PortOption* MenuUi::port_option(const std::string& key) const {
+    if (cfg_.port)
+        for (const auto& o : cfg_.port->options)
+            if (o.key == key)
+                return &o;
+    return nullptr;
+}
+
+int MenuUi::tab_count() const {
+    if (cfg_.port)
+        for (const auto& o : cfg_.port->options)
+            if (o.tab == "online")
+                return kTabCount;
+    return kTabCount - 1;
+}
+
+// The port's own options (port.h PortOption), in the order the port lists them.
+std::string MenuUi::port_rows(const std::string& tab) {
+    std::string s;
+    if (!cfg_.port)
+        return s;
+    using Kind = PortOption::Kind;
+    for (const auto& o : cfg_.port->options) {
+        if (o.tab != tab)
+            continue;
+        const std::string v = draft_.get(o.key, o.def);
+        switch (o.kind) {
+        case Kind::OnOff:
+            s += row_onoff(o.key, o.name, v == "true" || v == "1" || v == "on", o.help, o.live);
+            break;
+        case Kind::Choice: {
+            std::vector<Choice> c;
+            for (const auto& [value, label] : o.choices) c.push_back({value, label});
+            s += row_radio(o.key, o.name, c, v, o.help, o.live);
+            break;
+        }
+        case Kind::Slider:
+            s += row_slider(o.key, o.name, std::clamp(std::atoi(v.c_str()), 0, 100), o.help, o.live);
+            break;
+        case Kind::Text: {
+            const bool typing = edit_key_ == o.key;
+            s += row_button("r-" + o.key, "edit:" + o.key, o.name,
+                            typing ? edit_text_ + "_" : v.empty() ? std::string("Not set") : v,
+                            o.help + "<br/><br/>Press Enter (or click), type, then Enter again.");
+            break;
+        }
+        case Kind::Note: s += "<div class=\"pnote\">" + esc(o.name) + "</div>"; break;
+        }
+    }
     return s;
 }
 
 std::string MenuUi::tab_mods() {
-    std::string s;
+    std::string s = port_rows("mods");
+    if (!s.empty())
+        s = "<div class=\"psection\">Built in</div>" + s + "<div class=\"psection\">Textures</div>";
     const std::string pack = draft_.get("texture_pack");
     const auto dir = texture_pack_dir(pack, config_dir_);
     s += row_onoff("texture_pack", "Texture pack", texture_pack_on(pack),
@@ -1017,7 +1075,7 @@ std::string MenuUi::tab_mods() {
 std::string MenuUi::page_panel() {
     descs_.clear();
     std::string s = "<div id=\"shade\"></div><div id=\"panel\"><div id=\"ptabs\">";
-    for (int i = 0; i < kTabCount; ++i)
+    for (int i = 0; i < tab_count(); ++i)
         s += std::string("<div id=\"tab-") + kTabs[i][0] + "\" class=\"ptab focusable" +
              (i == tab_ ? " active" : "") + "\" act=\"tab:" + std::to_string(i) + "\">" +
              kTabs[i][1] + "</div>";
@@ -1031,7 +1089,8 @@ std::string MenuUi::page_panel() {
     case 1: s += tab_controls(); break;
     case 2: s += tab_graphics(); break;
     case 3: s += tab_sound(); break;
-    default: s += tab_mods(); break;
+    case 4: s += tab_mods(); break;
+    default: s += port_rows("online"); break;
     }
     s += "</div><div id=\"pdesc\"><div id=\"pdesc-title\"></div><div id=\"pdesc-text\"></div><div "
          "id=\"pdesc-note\"></div></div></div><div id=\"pfoot\"><div id=\"phints\">";
@@ -1065,8 +1124,12 @@ std::string MenuUi::page_modal() const {
                     (modal_.extra.empty() ? std::string()
                                           : "<div class=\"hashes\">" + modal_.extra + "</div>") +
                     "<div class=\"mbuttons\">";
+    if (modal_.confirm_quit && mode_ == Mode::InGame && host_.to_launcher)
+        s += "<div id=\"modal-launcher\" class=\"button focusable\" act=\"to-launcher\">"
+             "Launcher</div>";
     if (modal_.confirm_quit)
-        s += "<div id=\"modal-quit\" class=\"button danger focusable\" act=\"exit\">Quit</div>"
+        s += std::string("<div id=\"modal-quit\" class=\"button danger focusable\" act=\"exit\">") +
+             (mode_ == Mode::InGame ? "Desktop" : "Quit") + "</div>"
              "<div id=\"modal-cancel\" class=\"button focusable\" act=\"modal-ok\">Cancel</div>";
     else
         s += "<div id=\"modal-ok\" class=\"button focusable\" act=\"modal-ok\">OK</div>";
@@ -1149,7 +1212,8 @@ void MenuUi::rebuild() {
 void MenuUi::set_tab(int t) {
     if (!panel_)
         return;
-    tab_ = (t % kTabCount + kTabCount) % kTabCount;
+    edit_key_.clear();
+    tab_ = (t % tab_count() + tab_count()) % tab_count();
     Rml::Element* f = focused();
     if (f && f->GetId().rfind("tab-", 0) == 0)
         want_focus_ = std::string("tab-") + kTabs[tab_][0];
@@ -1179,6 +1243,9 @@ void MenuUi::adjust(const std::string& key, int step) {
                    cycle({{"edges", ""}, {"center", ""}}, draft_.get("hud_layout", "edges"), step));
     } else if (key == "rumble" || key == "volume") {
         const int v = std::clamp(draft_.get_int(key, 100) + step * 10, 0, 100);
+        draft_.set(key, std::to_string(v));
+    } else if (const PortOption* o = port_option(key)) {
+        const int v = std::clamp(std::atoi(draft_.get(key, o->def).c_str()) + step * 10, 0, 100);
         draft_.set(key, std::to_string(v));
     }
     dirty_ = true;
@@ -1259,6 +1326,57 @@ void MenuUi::back() {
     }
 }
 
+void MenuUi::ask_quit() {
+    modal_open_ = true;
+    modal_ = {"Quit " + title() + "?",
+              mode_ == Mode::InGame
+                  ? "Back to the launcher, or out to the desktop. Your memory card is saved as you "
+                    "play; the match in progress and settings you have not applied are not kept."
+                  : "The launcher closes.",
+              "", true};
+    want_focus_ = mode_ == Mode::InGame && host_.to_launcher ? "modal-launcher" : "modal-cancel";
+    dirty_ = true;
+}
+
+// Typing into a text row (PortOption::Kind::Text). Key codes, not SDL text input: the values are
+// addresses, and the in-game window never starts text input. Consumes every key while active.
+bool MenuUi::edit_event(const SDL_Event& ev) {
+    if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+        edit_key_.clear();
+        dirty_ = true;
+        return false;
+    }
+    if (ev.type != SDL_EVENT_KEY_DOWN)
+        return false;
+    const SDL_Keycode k = ev.key.key;
+    if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_ESCAPE) {
+        if (k != SDLK_ESCAPE)
+            draft_.set(edit_key_, edit_text_);
+        want_focus_ = "r-" + edit_key_;
+        edit_key_.clear();
+    } else if (k == SDLK_BACKSPACE) {
+        if (!edit_text_.empty())
+            edit_text_.pop_back();
+    } else {
+        char c = 0;
+        if ((k >= SDLK_A && k <= SDLK_Z) || (k >= SDLK_0 && k <= SDLK_9) || k == SDLK_PERIOD ||
+            k == SDLK_MINUS || k == SDLK_COLON)
+            c = static_cast<char>(k);
+        else if (k >= SDLK_KP_1 && k <= SDLK_KP_9)
+            c = static_cast<char>('1' + (k - SDLK_KP_1));
+        else if (k == SDLK_KP_0)
+            c = '0';
+        else if (k == SDLK_KP_PERIOD)
+            c = '.';
+        else if (k == SDLK_SEMICOLON && (ev.key.mod & SDL_KMOD_SHIFT))
+            c = ':';
+        if (c && edit_text_.size() < 64)
+            edit_text_ += c;
+    }
+    dirty_ = true;
+    return true;
+}
+
 void MenuUi::run_act(const std::string& act, Rml::Event* ev) {
     const auto colon = act.find(':');
     const std::string kind = act.substr(0, colon);
@@ -1272,7 +1390,7 @@ void MenuUi::run_act(const std::string& act, Rml::Event* ev) {
             dirty_ = true;
             host_.pick_disc();
         }
-    } else if (modal_open_ && kind != "exit" && kind != "modal-ok") {
+    } else if (modal_open_ && kind != "exit" && kind != "modal-ok" && kind != "to-launcher") {
         return;  // a dialog is up: only its own buttons act
     } else if (kind == "panel") {
         open_panel(arg);
@@ -1281,20 +1399,20 @@ void MenuUi::run_act(const std::string& act, Rml::Event* ev) {
     } else if (kind == "exit") {
         if (host_.exit_game)
             host_.exit_game();
+    } else if (kind == "to-launcher") {
+        if (host_.to_launcher)
+            host_.to_launcher();
+    } else if (kind == "edit") {
+        edit_key_ = arg;
+        edit_text_ = draft_.get(arg);
+        want_focus_ = "r-" + arg;
+        dirty_ = true;
     } else if (kind == "modal-ok") {
         back();
     } else if (kind == "ask-quit") {
-        modal_open_ = true;
-        modal_ = {"Quit " + title() + "?",
-                  mode_ == Mode::InGame
-                      ? "The game closes. Your memory card is saved as you play; settings you have "
-                        "not applied are not kept."
-                      : "The launcher closes.",
-                  "", true};
-        want_focus_ = "modal-cancel";
-        dirty_ = true;
+        ask_quit();
     } else if (kind == "tab") {
-        tab_ = std::clamp(std::atoi(arg.c_str()), 0, kTabCount - 1);
+        tab_ = std::clamp(std::atoi(arg.c_str()), 0, tab_count() - 1);
         want_focus_ = std::string("tab-") + kTabs[tab_][0];
         dirty_ = true;
     } else if (kind == "set") {
@@ -1321,7 +1439,8 @@ void MenuUi::run_act(const std::string& act, Rml::Event* ev) {
                 dirty_ = true;
             }
         } else {
-            const int v = draft_.get_int(arg, 100);
+            const PortOption* o = port_option(arg);
+            const int v = o ? std::atoi(draft_.get(arg, o->def).c_str()) : draft_.get_int(arg, 100);
             draft_.set(arg, std::to_string(v >= 100 ? 0 : v + 10));
             dirty_ = true;
         }
@@ -1463,12 +1582,15 @@ void MenuUi::ProcessEvent(Rml::Event& ev) {
 void MenuUi::navigate(Rml::Element* focus, Rml::Input::KeyIdentifier key) {
     Rml::Element* region = region_of(focus);
     if (modal_open_) {
-        // Only the dialog's buttons, left and right.
-        if (key == Rml::Input::KI_LEFT || key == Rml::Input::KI_RIGHT)
-            if (Rml::Element* t = nav_search(doc_->GetElementById("modal"), focus, key)) {
-                t->Focus(true);
-                redraw_ = true;
-            }
+        // Only the dialog's buttons, in order (a narrow window stacks them, so up/down work too).
+        Rml::ElementList items;
+        doc_->QuerySelectorAll(items, "#modal .focusable");
+        const auto it = std::find(items.begin(), items.end(), focus);
+        const bool next = key == Rml::Input::KI_RIGHT || key == Rml::Input::KI_DOWN;
+        if (it != items.end() && (next ? it + 1 != items.end() : it != items.begin())) {
+            (*(next ? it + 1 : it - 1))->Focus(true);
+            redraw_ = true;
+        }
         return;
     }
     if (!region && focus && focus->GetId() == "l-change")
@@ -1582,6 +1704,8 @@ bool MenuUi::handle(const SDL_Event& ev, const MouseMap& map) {
         return false;
     if (capture_.active && capture_event(ev))
         return true;
+    if (!edit_key_.empty() && edit_event(ev))
+        return true;
     switch (ev.type) {
     case SDL_EVENT_KEY_DOWN: {
         const SDL_Keycode k = ev.key.key;
@@ -1651,6 +1775,15 @@ bool MenuUi::handle(const SDL_Event& ev, const MouseMap& map) {
         case SDL_GAMEPAD_BUTTON_BACK:
             if (mode_ == Mode::InGame)
                 close_panel();
+            break;
+        case SDL_GAMEPAD_BUTTON_GUIDE:
+            // Asked once, pressed again: yes, the launcher.
+            if (mode_ == Mode::InGame && host_.to_launcher) {
+                if (modal_open_ && modal_.confirm_quit)
+                    host_.to_launcher();
+                else
+                    ask_quit();
+            }
             break;
         default: break;
         }
@@ -1725,6 +1858,7 @@ bool MenuUi::script_event(const std::string& k, SDL_Event& e) {
                                       : b == "lb"    ? SDL_GAMEPAD_BUTTON_LEFT_SHOULDER
                                       : b == "rb"    ? SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER
                                       : b == "start" ? SDL_GAMEPAD_BUTTON_START
+                                      : b == "guide" ? SDL_GAMEPAD_BUTTON_GUIDE
                                       : b == "back" || b == "select" ? SDL_GAMEPAD_BUTTON_BACK
                                                                      : SDL_GAMEPAD_BUTTON_INVALID;
         if (btn == SDL_GAMEPAD_BUTTON_INVALID)

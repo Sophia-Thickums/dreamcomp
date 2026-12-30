@@ -14,6 +14,10 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace dream {
 class System;
@@ -22,6 +26,36 @@ class System;
 namespace dreamcomp {
 
 class Settings;
+
+// One row a port adds to the menus (docs/FRONTEND.md "Port options"): stored in settings.ini under
+// `key`, shown in the launcher and in game. Everything a port changes about its game has one, so
+// it can be turned on and off without a command line.
+struct PortOption {
+    enum class Kind {
+        OnOff,   // "true" / "false"
+        Choice,  // one of `choices` (value, label)
+        Slider,  // 0..100 in steps of 10
+        Text,    // typed on the keyboard: letters, digits and . : - (an address)
+        Note,    // no setting: a line of text (`name`)
+    };
+    std::string tab = "mods";  // "general", "graphics", "sound", "mods" or "online" (that tab
+                               // exists only when a port puts an option in it)
+    Kind kind = Kind::OnOff;
+    std::string key, name, help;
+    std::string def = "false";  // the value when settings.ini does not have the key
+    std::vector<std::pair<std::string, std::string>> choices;
+    bool live = false;          // read again after Apply in game; otherwise next start
+};
+
+// What PortInfo::prepare gets: called once per start, after the launcher, before the disc opens.
+struct PrepareContext {
+    Settings& settings;
+    std::filesystem::path disc;        // the player's image ("" if none was chosen)
+    std::filesystem::path cache_dir;   // <settings dir>/generated: files made from that image
+    std::filesystem::path config_dir;  // <settings dir>
+    std::vector<std::filesystem::path> mods;  // mod roots to add after the player's own
+    std::vector<std::string> args;            // extra engine flags
+};
 
 struct PortInfo {
     const char* id = nullptr;     // settings folder name, e.g. "soulcalibur"
@@ -59,6 +93,14 @@ struct PortInfo {
         float backdrop_cover = 0.6f;
     };
     HudRule hud;
+
+    // The port's own rows in the menus.
+    std::vector<PortOption> options;
+    // Builds what the enabled options need from the player's own disc (converted models...) into
+    // cache_dir and names it as mod roots. Nothing made here is ever shipped or committed.
+    void (*prepare)(PrepareContext& ctx) = nullptr;
+    // After Apply in the in-game menu (game thread): re-read the live options.
+    void (*on_settings)(Settings& settings) = nullptr;
 
     // Anything else the port wants each vblank (cheats, debug overlays...).
     void (*on_vblank)(dream::System& sys, Settings& settings) = nullptr;

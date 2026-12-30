@@ -30,6 +30,7 @@ union SDL_Event;
 namespace dreamcomp {
 class Settings;
 struct PortInfo;
+struct PortOption;
 }  // namespace dreamcomp
 
 namespace dreamcomp::frontend {
@@ -41,6 +42,7 @@ struct UiHost {
     std::function<void()> start;          // Pregame: Start Game
     std::function<void()> close_panel;    // InGame: the panel was closed (X, Esc, B, Select)
     std::function<void()> exit_game;      // quit the program
+    std::function<void()> to_launcher;    // InGame: end the game, open the launcher again
     std::function<void()> open_bindings;  // InGame: the engine's controller screen
     std::function<void()> applied;        // after Apply: settings that apply live
     // The controller bindings file (empty: the engine's default) and, after the Controls tab
@@ -69,6 +71,7 @@ public:
     static std::vector<std::string> all_screens();
     std::string screen_name() const;
     void open_panel(const std::string& tab = {});  // empty: the last tab used
+    void ask_quit();                               // the quit question (Guide button, Quit Game)
     // The page itself, hidden while the HUD editor (F1) shares the overlay.
     void set_visible(bool on);
     bool panel_open() const noexcept { return panel_; }
@@ -111,6 +114,10 @@ private:
     std::string tab_graphics();
     std::string tab_sound();
     std::string tab_mods();
+    std::string port_rows(const std::string& tab);  // PortInfo::options
+    const PortOption* port_option(const std::string& key) const;
+    int tab_count() const;                          // Online only when the port fills it
+    bool edit_event(const SDL_Event& ev);           // typing into a text row
     std::string row_cycle(const std::string& key, const std::string& name, const std::string& value,
                           const std::string& help, bool live);
     // RecompFrontend's option row: the name, then every choice in a row; the selected one white
@@ -202,6 +209,7 @@ private:
     std::uint64_t repeat_at_ = 0;
     int stick_x_ = 0, stick_y_ = 0;
 
+    std::string edit_key_, edit_text_;  // the text row being typed into
     std::string toast_;
     std::uint64_t toast_until_ = 0;
     std::string last_focus_, want_focus_;

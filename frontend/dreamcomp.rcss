@@ -638,7 +638,7 @@ body.ingame #panel { background-color: rgba(8, 12, 22, 228); }
 	border-radius: 14dp;
 }
 .mtitle { font-size: 24dp; font-weight: bold; color: #f08a83; margin-bottom: 10dp; }
-#modal.confirm { left: 32%; width: 36%; top: 34%; }
+#modal.confirm { left: 24%; width: 52%; top: 32%; }
 #modal.confirm .mtitle { color: #ffffff; }
 .mbuttons .button { margin-left: 12dp; }
 .button.danger { border-color: #5a2f36; color: #f0a39d; }

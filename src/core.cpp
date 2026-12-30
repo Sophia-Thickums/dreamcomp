@@ -49,6 +49,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace dreamcomp {
@@ -70,6 +72,59 @@ std::string version_line() {
         v += std::string("  \xC2\xB7  ") + g_port->title +
              (port_version_ref().empty() ? std::string() : " " + port_version_ref());
     return v;
+}
+
+// Back to the launcher (docs/FRONTEND.md "Back to the launcher"): the game's main loop never
+// returns and its threads, window and Vulkan device belong to one run, so the process ends as it
+// does on Quit and then starts itself again with --launcher. The new launcher keeps the flags that
+// say where the player's files are; every other flag belonged to the run that ended.
+std::vector<std::string> g_relaunch;
+bool g_relaunch_wanted = false;
+
+void remember_relaunch(const std::vector<std::string>& args) {
+    g_relaunch = {args.empty() ? std::string() : args[0], "--launcher"};
+    for (std::size_t i = 1; i + 1 < args.size(); ++i)
+        for (const char* f : {"--settings", "--config", "--vmu", "--bindings"})
+            if (args[i] == f) {
+                g_relaunch.push_back(args[i]);
+                g_relaunch.push_back(args[++i]);
+                break;
+            }
+}
+
+// Runs from atexit(): main has returned, so the window, sound and disc are closed.
+void relaunch() {
+    if (!g_relaunch_wanted)
+        return;
+    std::printf("dreamcomp: opening the launcher again\n");
+    std::fflush(nullptr);
+#ifdef _WIN32
+    wchar_t exe[MAX_PATH];
+    if (!GetModuleFileNameW(nullptr, exe, MAX_PATH))
+        return;
+    std::wstring cmd = L"\"" + std::wstring(exe) + L"\"";
+    for (std::size_t i = 1; i < g_relaunch.size(); ++i)
+        cmd += L" \"" + std::filesystem::u8path(g_relaunch[i]).wstring() + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    SetEnvironmentVariableW(L"DREAMCOMP_OVERLAY_KEYS", nullptr);
+    if (CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+#else
+    unsetenv("DREAMCOMP_OVERLAY_KEYS");  // a test script belongs to the run that ended
+    unsetenv("DREAMCOMP_NO_LAUNCHER");
+    std::vector<char*> argv;
+    for (auto& a : g_relaunch) argv.push_back(a.data());
+    argv.push_back(nullptr);
+#ifdef __linux__
+    execv("/proc/self/exe", argv.data());
+#endif
+    execvp(argv[0], argv.data());
+    std::perror("dreamcomp: cannot open the launcher again");
+#endif
 }
 
 std::filesystem::path exe_dir(const std::string& argv0) {
@@ -227,6 +282,8 @@ public:
 
     void adjust_args(std::vector<std::string>& args) override {
         const bool bare = args.size() == 1;
+        remember_relaunch(args);
+        std::atexit(relaunch);
         const std::string id = g_port && g_port->id ? g_port->id : "dreamcomp";
         // Launcher flags are dreamcomp's alone: take them out before the engine parses.
         const bool want_launcher = has_flag(args, "--launcher");
@@ -299,8 +356,34 @@ public:
                 g_fixed_aspect = r > 4.0f / 3.0f + 0.01f ? r : 0.0f;
             }
         }
+        // `--set` for the port's own options too: prepare() reads them here.
+        if (g_port)
+            for (std::size_t i = 1; i + 1 < args.size(); ++i) {
+                const auto eq = args[i + 1].find('=');
+                if (args[i] != "--set" || eq == std::string::npos)
+                    continue;
+                for (const auto& o : g_port->options)
+                    if (args[i + 1].substr(0, eq) == o.key)
+                        g_settings.set(o.key, args[i + 1].substr(eq + 1));
+            }
         add_texture_flags(args, g_settings.file().parent_path());
+        const bool own_mods = has_flag(args, "--mod");  // a test run names exactly what it wants
         add_input_and_mod_flags(args, g_settings.file().parent_path());
+        if (g_port && g_port->prepare) {
+            std::string disc = flag_value(args, "--disc");
+            if (disc.empty())
+                disc = g_settings.get("disc");
+            const auto dir = g_settings.file().parent_path();
+            PrepareContext pc{g_settings, std::filesystem::u8path(disc), dir / "generated", dir, {}, {}};
+            g_port->prepare(pc);
+            // After the player's mods: the first root that provides a file wins.
+            if (!own_mods)
+                for (const auto& m : pc.mods) {
+                    args.push_back("--mod");
+                    args.push_back(m.string());
+                }
+            args.insert(args.end(), pc.args.begin(), pc.args.end());
+        }
         // Expanded starts at 16:9 (the window opens at that shape) and then follows the window.
         g_aspect_now = expanded_aspect() ? expanded_target(0.0f) : 4.0f / 3.0f;
         const float aspect = target_aspect();
@@ -711,6 +794,11 @@ public:
             oc.exe_dir = exe_dir_;
             oc.version = version_line();
             oc.applied = [this] { apply_live(); };
+            oc.to_launcher = [] {
+                g_relaunch_wanted = true;
+                if (dream::host::host_controls().quit)
+                    dream::host::host_controls().quit();
+            };
             // The F1 HUD editor (src/frontend/hud_editor.cpp). hud_edit and hud_save are run on
             // the game thread by the overlay (posted), the snapshot is handed over under a mutex.
             oc.hud_watch = [this](bool on) { hud_watch_ = on; };
@@ -771,6 +859,8 @@ public:
         sharp_2d_ = g_settings.get_bool("sharp_2d", true) &&
                     std::getenv("DREAMCOMP_NO_SHARP_2D") == nullptr;
         apply_presentation();
+        if (g_port && g_port->on_settings)
+            g_port->on_settings(g_settings);
         auto& hc = dream::host::host_controls();
         if (hc.set_rumble)
             hc.set_rumble(static_cast<float>(std::clamp(g_settings.get_int("rumble", 100), 0, 100)) /

@@ -35,6 +35,29 @@ HUD editor outlived `Rml::Shutdown`) reproduced this way with `--set latency=low
 hang Daniel saw once (game thread still spinning in the frame wait after Quit Game) did not
 reproduce with the default, `latency=low`, `fps=120` or `frame_timing=exact`.
 
+### Back to the launcher
+
+A pad's **Guide** button (Xbox / PS / Home) opens the quit question over the game with **Launcher**
+focused; Guide again (or A) ends the game and opens the launcher. **Quit Game** in the panel asks the
+same question: **Launcher**, **Desktop**, **Cancel**.
+
+The game's main loop never returns, so there is no in-process way back: the run stops through the
+normal path (report, settings, memory card), and an `atexit` handler in `src/core.cpp` starts the
+same executable again with `--launcher`, keeping only `--settings`, `--config`, `--vmu` and
+`--bindings`. Scripted check: `DREAMCOMP_OVERLAY_KEYS="@300,pad:guide,wait,wait,pad:guide"` with
+`DREAMCOMP_LAUNCHER_KEYS="shot:F.png"` must log `opening the launcher again` and write the
+launcher's picture. Steam and the Windows Game Bar can take the Guide button before the game sees
+it; Quit Game is the fallback.
+
+### Port options
+
+`PortInfo::options` (port.h `PortOption`) adds a port's own rows to the tabs: on/off, choice, slider,
+text (an address, typed on the keyboard) or a note. An option with `tab = "online"` makes an
+**Online** tab appear. Values live in settings.ini under the option's key; `live` ones are re-read
+after Apply through `PortInfo::on_settings`. `PortInfo::prepare` runs once per start, before the
+disc opens, and may build files from the player's own disc into `<settings dir>/generated` and add
+them as mod roots (after the player's own mods, so those win).
+
 ### Tabs
 
 | Tab | Rows | Applies in game |
