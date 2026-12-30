@@ -23,6 +23,10 @@ namespace dream {
 class System;
 }
 
+namespace dream::render {
+struct Frame;
+}
+
 namespace dreamcomp {
 
 class Settings;
@@ -115,6 +119,9 @@ struct PortInfo {
 
     // Anything else the port wants each vblank (cheats, debug overlays...).
     void (*on_vblank)(dream::System& sys, Settings& settings) = nullptr;
+    // Every display list about to be drawn (game thread), before the HUD correction: a port can
+    // replace or add geometry here. Never called in a headless run.
+    void (*on_frame)(dream::render::Frame& frame) = nullptr;
     // Once, before the first guest instruction.
     void (*on_start)(dream::System& sys, Settings& settings) = nullptr;
 };
