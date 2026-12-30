@@ -309,6 +309,17 @@ def cmd_shots(a) -> int:
         extra = ["--window", "--no-audio", "--unthrottled", "--present-mode", "immediate",
                  "--rtc-seed", "1000000", "--screenshot-at", ",".join(map(str, frames)),
                  "--max-frames", str(int(frames[-1] * 1.25) + 120), "--scale", str(a.scale)]
+        # A scripted run must not write the player's memory card: `--window` runs open it, so give
+        # this one a copy of it (or a new card when there is none).
+        if "--vmu" not in a.extra:
+            slug = os.path.splitext(os.path.basename(info["toml"]))[0]
+            base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+            if os.name == "nt":
+                base = os.environ.get("APPDATA", base)
+            card = os.path.join(base, "dreamcomp", slug, "vmu_a1.bin")
+            if os.path.exists(card):
+                shutil.copy(card, os.path.join(tmp, "vmu.bin"))
+            extra += ["--vmu", os.path.join(tmp, "vmu.bin")]
         if a.press:
             extra += ["--press", a.press]
         extra += a.extra
