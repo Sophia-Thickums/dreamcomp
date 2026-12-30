@@ -86,6 +86,17 @@ pixel-identical to before, character select aligned in both layouts, attract bac
 width; the namco logo is now un-stretched; some light streaks in the sword scene are squeezed
 toward the centre (still reaching both edges).
 
+### A HUD with its own camera (2026-12-29)
+
+Heavy Metal: Geomatrix draws its HUD and menus with a second camera: small 3D models and 2D pieces
+together, all nearer than anything in the arena. Three additions, each off unless the port sets it:
+
+| Field | Effect |
+|---|---|
+| `HudRule::world_below` | 1/w that separates the two. Nearer: HUD at any tilt (letters that turn as they fly in are not flat). Farther: the world, out of reach of overrides, except sprites: markers placed over something in the world (an enemy's health bar), each un-stretched about its own centre so it stays on its target. |
+| `PortInfo::original_layout` | Returns true when nothing on screen has a widened view (menus, movies). The frame is drawn in its 4:3 shape and clipped to it (`hud::pillarbox`). |
+| Port's projection hook | Must squeeze only the arena's camera. Squeezing both leaves HUD models un-stretched and the 2D fills inside them stretched. |
+
 ## Mechanism (to reuse elsewhere)
 
 - Engine: `dream::host::Extension::on_frame(render::Frame&)` is called with each decoded display
@@ -104,6 +115,7 @@ toward the centre (still reaching both edges).
 | Game | Rule | Overrides shipped |
 |---|---|---|
 | Soulcalibur | sprites + `polygons`, `overlay_z 1.0`, backdrop cover | none |
+| Heavy Metal: Geomatrix | `polygons`, `overlay_z` = `world_below` 0.06 (HUD at 1/w 0.08-0.5, arena below 0.05), `original_layout` | announcements and ammo bar centred |
 | Jet Grind Radio | `polygons`, `overlay_z 1.05` (HUD at 1/w 1.11-6.67, 3D below 0.05) | boot notice fade (full-screen render-to-texture quad) |
 
 ## Sharp 2D (upscaled fonts and HUD art)

@@ -100,6 +100,8 @@ then re-check every row below (a row whose change upstream absorbed is moved to 
 | 2026-12-26 | `engine/runtime/boot/boot_main.cpp`, `src/core.cpp`, `src/frontend/menu_ui.cpp`, `docs/UPSCALING.md` | `--fsr4` (also `DREAM_FSR4=1`), the drawn-rectangle size from the presenter's fit/aspect, dispatch before the window's render pass and `Presenter::draw_view` from the upscaler's output (falls back when the output is not larger than the render, or the provider fails); setting `upscaler = off/fsr4`, launcher row in the Graphics tab | A selectable upscaler in the launcher (`docs/UPSCALING.md`); the guest framebuffer and screenshots unchanged | not offered yet |
 | 2026-12-26 | `engine/runtime/boot/boot_main.cpp` | `--dump-ram FILE`: the 16 MB of main RAM at the stop, raw little-endian words (`read32(0x8C000000 + 4i)`) | Analysis: a memory dump that can be diffed and searched (finding the game's model / character structures — the model overhaul lane) | not offered yet |
 | 2026-12-26 | `engine/runtime/src/hle/bios.cpp` | `DREAM_GD_BATCH_CYCLES`: override the large-transfer GD-ROM batch time in `Bios::gd_ticks()` (default 1,000,000 cycles per 5-sector batch) | Testing: proves that a modded file crossing a sector boundary changes a frame-keyed script only through GD load timing (30 vs 31 sectors with 900k / 1.3M cycles per batch); see the port's docs/MODELS.md | not offered yet |
+| 2026-12-29 | `engine/runtime/boot/boot_main.cpp` | `--press 2:start@F`: a `1:`..`4:` prefix presses on that player's pad; pads up to the highest one named are connected from the start | Two-player modes (split-screen versus) could not be reached by a scripted run. Generic; upstreamable. |
+
 ## Pinned base
 
 | Upstream commit | Date pulled | Notes |

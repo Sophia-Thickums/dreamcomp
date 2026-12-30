@@ -627,17 +627,24 @@ public:
         if (!g_port || !g_port->hud.enabled)
             return;
         const bool watching = hud_watch_.load(std::memory_order_relaxed);
-        const bool apply = widescreen() && hud_fix_;
-        if (!apply && !watching)
+        const bool pillar = widescreen() && hud_fix_ && g_port->original_layout &&
+                            g_port->original_layout();
+        const bool apply = widescreen() && hud_fix_ && !pillar;
+        if (!apply && !watching) {
+            if (pillar)
+                hud::pillarbox(frame, target_aspect());
             return;
+        }
         hud::Snapshot snap;
         hud::Stats stats;
         hud::correct(frame, g_port->hud, apply ? target_aspect() : 4.0f / 3.0f, hud_edges_, apply,
                      hud_overrides_, watching ? &snap : nullptr, stats);
         hud_corrected_ += stats.corrected;
+        if (pillar)
+            hud::pillarbox(frame, target_aspect());
         if (!watching)
             return;
-        snap.image_aspect = widescreen() ? target_aspect() : 4.0f / 3.0f;
+        snap.image_aspect = widescreen() && !pillar ? target_aspect() : 4.0f / 3.0f;
         snap.frame = ++hud_snap_seq_;  // not vblanks_: a paused game redraws without a vblank
         snap.port_overrides = hud_port_overrides_.items.size();
         snap.user_overrides = hud_user_overrides_.items.size();

@@ -93,6 +93,10 @@ struct Stats {
 // picture of `aspect` (k = (4/3) / aspect) when `apply`, and fills `snapshot` when it is not null.
 // Without `apply` (a 4:3 picture: nothing to correct) the frame is left exactly as it was, and the
 // snapshot shows where each element would be anchored.
+// The whole frame in its 4:3 shape in the middle of a picture `aspect` wide, clipped to it
+// (PortInfo::original_layout).
+void pillarbox(dream::render::Frame& frame, float aspect);
+
 void correct(dream::render::Frame& frame, const PortInfo::HudRule& rule, float aspect, bool edges,
              bool apply, const Overrides& overrides, Snapshot* snapshot, Stats& stats);
 

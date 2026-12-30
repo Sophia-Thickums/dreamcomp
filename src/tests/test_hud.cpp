@@ -143,6 +143,41 @@ int main(int argc, char** argv) {
         CHECK(st.corrected == 0);
         CHECK(snap.boxes.size() == 1 && !snap.boxes[0].hud && snap.boxes[0].tcws.size() == 1);
     }
+    // A HUD with its own depth range (world_below): what is farther is the world, except sprites,
+    // which are markers un-stretched about their own centre; what is nearer is HUD at any tilt.
+    {
+        PortInfo::HudRule r = rule;
+        r.polygons = true;
+        r.world_below = r.overlay_z = 0.06f;
+        dream::render::Frame f;
+        sprite(f, 500, 100, 540, 110, 0.04f, 1);     // enemy bar
+        sprite(f, 500, 200, 540, 210, 0.04f, 2, 4);  // world polygon facing the camera
+        sprite(f, 20, 400, 120, 420, 0.5f, 3, 4);    // HUD model, tilted
+        f.vertices[8].z = 0.4f;
+        hud::Overrides all;
+        hud::Override o;
+        o.x0 = 0; o.y0 = 0; o.x1 = 640; o.y1 = 300; o.anchor = hud::Anchor::Left;
+        all.items = {o};
+        hud::Stats st;
+        hud::correct(f, r, aspect, true, true, all, nullptr, st);
+        CHECK(near(left_x(f, 0), 520 - 20 * k));
+        CHECK(left_x(f, 1) == 500.0f);  // not even by an override
+        CHECK(near(left_x(f, 2), 20 * k));
+        CHECK(st.corrected == 2);
+    }
+    // pillarbox: the frame in the middle, clipped to it; the game's own clip moves with it.
+    {
+        dream::render::Frame f;
+        sprite(f, 0, 0, 640, 480, 0.5f, 1);
+        sprite(f, 100, 100, 200, 200, 0.5f, 2);
+        auto& p = f.lists[4];
+        p[1].tile_clip = 2;
+        p[1].clip_x0 = 160;
+        p[1].clip_x1 = 480;
+        hud::pillarbox(f, aspect);
+        CHECK(near(left_x(f, 0), 80) && p[0].tile_clip == 2 && p[0].clip_x0 == 80 && p[0].clip_x1 == 560);
+        CHECK(p[1].clip_x0 == 200 && p[1].clip_x1 == 440);
+    }
     // Save and load round trip; a malformed line is an error, comments are fine.
     {
         hud::Overrides ov;

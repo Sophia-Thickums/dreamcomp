@@ -91,8 +91,19 @@ struct PortInfo {
         // a backdrop (tiled full-screen art, e.g. Soulcalibur's attract-mode character intros),
         // not HUD; it is left to fill the widened picture (dreamcomp).
         float backdrop_cover = 0.6f;
+        // Flat pieces farther than `world_below` (1/w below it) are part of the 3D world, never HUD, and no
+        // override reaches them. Sprites among them are markers the game places over something in
+        // the world (an enemy's health bar): each keeps its place and is un-stretched about its
+        // own centre. Everything nearer is 2D or a HUD model, whether or not it lies at one depth
+        // (letters that turn as they fly in). For games whose HUD has a camera and a depth range
+        // of its own. 0: no such limit.
+        float world_below = 0.0f;
     };
     HudRule hud;
+    // True when what is on screen has no widened 3D view: menus, versus screens, movies. The
+    // whole picture is then shown in its 4:3 shape with bars beside it. Called for every frame
+    // drawn, on the game thread.
+    bool (*original_layout)() = nullptr;
 
     // The port's own rows in the menus.
     std::vector<PortOption> options;

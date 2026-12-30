@@ -164,6 +164,7 @@ struct Item {
     float x0, x1, y0, y1;
     Anchor forced;  // from an override (Auto: none, or an override that only adds)
     int override_index;
+    bool marker = false;  // over something in the world: about its own centre
 };
 
 float anchor_x(Anchor a, float cx, bool edges) {
@@ -192,6 +193,33 @@ void add_tcw(std::vector<std::uint32_t>& v, std::uint32_t t) {
 
 }  // namespace
 
+void pillarbox(dream::render::Frame& frame, float aspect) {
+    const float k = (4.0f / 3.0f) / aspect;
+    if (k >= 1.0f)
+        return;
+    auto x = [k](float v) { return 320.0f + (v - 320.0f) * k; };
+    for (auto& v : frame.vertices) v.x = x(v.x);
+    for (auto& t : frame.modifiers)
+        for (float& v : t.x) v = x(v);
+    const float left = x(0.0f), right = x(640.0f);
+    for (auto& list : frame.lists)
+        for (auto& p : list) {
+            float a = left, b = right;
+            if ((p.tile_clip & 3u) == 2u) {  // the game's own clip rectangle, moved with the rest
+                a = std::max(a, x(p.clip_x0));
+                b = std::min(b, x(p.clip_x1));
+            } else if ((p.tile_clip & 3u) == 3u) {
+                continue;  // draws outside a rectangle: cannot be combined with ours
+            } else {
+                p.clip_y0 = 0;
+                p.clip_y1 = 480;
+            }
+            p.tile_clip = (p.tile_clip & ~3u) | 2u;
+            p.clip_x0 = static_cast<std::uint16_t>(std::lround(a));
+            p.clip_x1 = static_cast<std::uint16_t>(std::lround(std::max(a, b)));
+        }
+}
+
 void correct(dream::render::Frame& frame, const PortInfo::HudRule& rule, float aspect, bool edges,
              bool apply, const Overrides& overrides, Snapshot* snapshot, Stats& stats) {
     const float k = apply ? (4.0f / 3.0f) / aspect : 1.0f;  // < 1: squeeze back
@@ -202,10 +230,13 @@ void correct(dream::render::Frame& frame, const PortInfo::HudRule& rule, float a
         if (p.count == 0 || (type != 5u && type != 4u))
             return false;
         z = frame.vertices[p.first].z;
-        for (std::uint32_t i = 1; i < p.count; ++i)
-            if (frame.vertices[p.first + i].z != z)
-                return false;
-        return true;
+        bool one_depth = true, near = rule.world_below > 0.0f && z >= rule.world_below;
+        for (std::uint32_t i = 1; i < p.count; ++i) {
+            const float vz = frame.vertices[p.first + i].z;
+            one_depth &= vz == z;
+            near &= vz >= rule.world_below;
+        }
+        return one_depth || near;
     };
     auto eligible = [&](const dream::render::Polygon& p) {
         const std::uint32_t type = type_of(p);
@@ -250,6 +281,11 @@ void correct(dream::render::Frame& frame, const PortInfo::HudRule& rule, float a
                 continue;
             float x0, x1, y0, y1;
             rect(p, x0, x1, y0, y1);
+            if (z < rule.world_below) {
+                if (type_of(p) == 5u && x1 - x0 <= rule.full_width)
+                    items.push_back({&p, x0, x1, y0, y1, Anchor::Auto, -1, true});
+                continue;
+            }
             const int m = any_overrides ? overrides.match(0.5f * (x0 + x1), 0.5f * (y0 + y1), texture_word(p),
                                                           x1 - x0 > rule.full_width)
                                         : -1;
@@ -316,7 +352,7 @@ void correct(dream::render::Frame& frame, const PortInfo::HudRule& rule, float a
         while (group[i] != i) i = group[i] = group[group[i]];
         return i;
     };
-    if (edges) {
+    {
         // Touching pieces (gap <= 3 px, overlapping rows) are one element; so are pieces of one
         // text line -- same top and bottom within 4 px -- across word gaps up to 1.5x their
         // height, so "INSERT COIN" moves as one. A bar beside taller timer digits has a different
@@ -326,13 +362,15 @@ void correct(dream::render::Frame& frame, const PortInfo::HudRule& rule, float a
             for (std::size_t j = i + 1; j < n; ++j) {
                 const Item& a = items[i];
                 const Item& b = items[j];
+                if (!edges && !(a.marker && b.marker))
+                    continue;  // the centred layout moves everything but the markers as one
                 const float gap = std::max(a.x0, b.x0) - std::min(a.x1, b.x1);
                 const bool rows_overlap = a.y0 <= b.y1 && b.y0 <= a.y1;
                 const bool same_line = std::abs(a.y0 - b.y0) <= kSameRow && std::abs(a.y1 - b.y1) <= kSameRow;
                 const float line_gap = 1.5f * std::max(a.y1 - a.y0, b.y1 - b.y0);
                 // A piece with an override of its own (F2: one piece anchored on its own) is
                 // never grouped with pieces that have another one, or none.
-                if (a.override_index != b.override_index)
+                if (a.override_index != b.override_index || a.marker != b.marker)
                     continue;
                 if ((rows_overlap && gap <= kTouch) || (same_line && gap <= line_gap))
                     group[root(i)] = root(j);
@@ -355,7 +393,8 @@ void correct(dream::render::Frame& frame, const PortInfo::HudRule& rule, float a
     std::vector<int> box_of(n, -1);
     for (std::size_t i = 0; i < n; ++i) {
         const std::size_t r = root(i);
-        const float anchor = anchor_x(gforced[r], 0.5f * (gx0[r] + gx1[r]), edges);
+        const float middle = 0.5f * (gx0[r] + gx1[r]);
+        const float anchor = items[i].marker ? middle : anchor_x(gforced[r], middle, edges);
         const auto& p = *items[i].poly;
         if (apply) {
             for (std::uint32_t v = 0; v < p.count; ++v) {
@@ -364,7 +403,7 @@ void correct(dream::render::Frame& frame, const PortInfo::HudRule& rule, float a
             }
             ++stats.corrected;
         }
-        if (!snapshot)
+        if (!snapshot || items[i].marker)
             continue;
         if (box_of[r] < 0) {
             box_of[r] = static_cast<int>(snapshot->boxes.size());

@@ -1696,7 +1696,8 @@ void usage(const char* argv0, std::FILE* out) {
         "Reproducing a run:\n"
         "  --rtc-seed N           fix the console clock so two runs do the same thing\n"
         "  --press B@F[,B@F...]   hold a button for 8 frames from frame F (a b c x y z start\n"
-        "                         up down left right), to get past screens that wait for input\n"
+        "                         up down left right), to get past screens that wait for input;\n"
+        "                         2:start@F presses on player 2's pad (connected from the start)\n"
         "\n"
         "Reporting what happened:\n"
         "  --report FILE          write the end-of-run report to a file as well as stdout\n"
@@ -2371,7 +2372,15 @@ int main(int argc, char** argv) {
     };
     sys.memory.map_mmio(dream::maple::Bus::kBase, dream::maple::Bus::kEnd, &maple);
     // Scripted controller presses (--press start@120,a@300): each is held for 8 frames.
-    std::vector<std::pair<std::uint64_t, std::uint16_t>> scripted;
+    // A leading "2:".."4:" (dreamcomp) presses on that player's pad, which is then connected from
+    // the start.
+    struct ScriptedPress {
+        std::uint64_t start;
+        std::uint16_t bit;
+        unsigned port;
+    };
+    std::vector<ScriptedPress> scripted;
+    unsigned scripted_players = 1;
     {
         static const struct {
             const char* name;
@@ -2390,22 +2399,32 @@ int main(int argc, char** argv) {
             const std::size_t at = one.find('@');
             if (at == std::string::npos)
                 continue;
-            const std::string name = one.substr(0, at);
+            unsigned port = 0;
+            std::string name = one.substr(0, at);
+            if (name.size() > 2 && name[1] == ':' && name[0] >= '1' && name[0] <= '4') {
+                port = static_cast<unsigned>(name[0] - '1');
+                name.erase(0, 2);
+            }
             const std::uint64_t frame = std::strtoull(one.c_str() + at + 1, nullptr, 0);
             for (const auto& n : kNames)
-                if (name == n.name)
-                    scripted.push_back({frame, n.bit});
+                if (name == n.name) {
+                    scripted.push_back({frame, n.bit, port});
+                    scripted_players = std::max(scripted_players, port + 1);
+                }
         }
+        sync_ports(scripted_players);
     }
     sys.spg.on_vblank_out = [&] {
         for (auto* e : dream::host::extensions()) e->on_vblank(sys);
         if (!scripted.empty()) {
             const std::uint64_t f = sys.spg.frames();
-            std::uint16_t held = 0;
-            for (const auto& [start, bit] : scripted)
-                if (f >= start && f < start + 8)
-                    held |= bit;
-            pad_ptr->state.buttons = static_cast<std::uint16_t>(0xFFFFu & ~held);
+            std::array<std::uint16_t, dream::maple::Bus::kPorts> held{};
+            for (const auto& s : scripted)
+                if (f >= s.start && f < s.start + 8)
+                    held[s.port] |= s.bit;
+            for (unsigned port = 0; port < scripted_players; ++port)
+                if (port_pads[port])
+                    port_pads[port]->state.buttons = static_cast<std::uint16_t>(0xFFFFu & ~held[port]);
         }
         maple.vblank();
     };
@@ -2623,9 +2642,10 @@ int main(int argc, char** argv) {
                 // open.
                 if (scripted.empty() || pad_ptr->state.buttons == 0xFFFFu)
                     live->read_controls(pad_ptr->state, 0);
-                sync_ports(live->window.players());
+                sync_ports(std::max(live->window.players(), scripted_players));
                 for (unsigned port = 1; port < port_pads.size(); ++port)
-                    if (port_pads[port])
+                    if (port_pads[port] &&
+                        (port >= scripted_players || port_pads[port]->state.buttons == 0xFFFFu))
                         live->read_controls(port_pads[port]->state, port);
                 live->pacing.pads_read();
             };
