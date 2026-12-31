@@ -40,4 +40,5 @@ One section per port: paths, commands, keys, status. Skills read this instead of
 | Settings | `~/.config/dreamcomp/geomatrix/settings.ini`, VMU `vmu_a1.bin` beside it; mods in `~/.config/dreamcomp/geomatrix/mods/` |
 | Standard script | `--press start@700` → memory-card screen, title, menus; `python3 tools/check_port.py` runs the 13200-frame play route twice and compares write hashes |
 | Port flags | `--fsr4` / launcher Upscaler row (`upscaler = fsr4`), `--mod DIR`, `--scale N`, `--dump-ram`, `--write-log` |
+| Enhancements | 2026-12-30, all in the launcher: widescreen, sharper textures, smooth models, jiggle physics, arena size, moves editor, online versus for two. What to test and what is not verified: FOR-TESTING.md in the port's docs |
 | Status | 2026-12-28: boots to title, menus and the scripted play route with 0 untranslated / 0 unmapped; FSR 4 optional (fsr4up-vk provider `.so` beside the exe); launcher tabs General/Controls/Graphics/Sound/Mods present (`--launcher-screenshot`). Model/texture overhaul lane open — see the port's `docs/ROADMAP.md`; launcher rule (owner, 2026-12-28): every enhancement must be in the launcher and the launcher shippable |

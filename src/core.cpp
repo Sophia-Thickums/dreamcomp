@@ -455,10 +455,6 @@ public:
         // player's choices, and everything below builds the engine's flags from them.
         if (!shot.empty() || (play && !no_launcher))
             run_launcher(args, shot, shot_tab, shot_size);
-        online_from_flags(args);
-        drop_flag(args, "--net-host", false);
-        drop_flag(args, "--net-join", true);
-        drop_flag(args, "--net-port", true);
         // `--set` is parsed after this, but the texture keys decide which engine flags to add
         // here, so those two are applied now. parse_arg sets them again to the same value, and a
         // setting only becomes dirty once, so --save-settings behaves as it does for any key.
@@ -497,6 +493,11 @@ public:
                     if (args[i + 1].substr(0, eq) == o.key)
                         g_settings.set(o.key, args[i + 1].substr(eq + 1));
             }
+        // After every `--set`: the host sends its settings to the other player.
+        online_from_flags(args);
+        drop_flag(args, "--net-host", false);
+        drop_flag(args, "--net-join", true);
+        drop_flag(args, "--net-port", true);
         add_texture_flags(args, g_settings.file().parent_path());
         if (net::session().active())
             online_apply(args);

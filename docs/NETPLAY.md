@@ -56,3 +56,8 @@ What a port must see to: everything it changes in the game's memory or timing ha
 - Two players. Delay-based: no rollback, so the delay is felt, and the slower connection sets it.
 - IPv4. Meant for a local network; over the internet the host has to forward the port, and nothing
   is encrypted or authenticated.
+
+## Long run
+
+2026-12-30, Heavy Metal: Geomatrix: two copies on one machine stayed in step for 108,000 frames
+(30 minutes of play) to the end. Two computers have not been tried.
