@@ -1,5 +1,7 @@
 #include "menu_ui.h"
 
+#include "../net.h"
+
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -981,6 +983,8 @@ const PortOption* MenuUi::port_option(const std::string& key) const {
 bool MenuUi::tab_shown(int i) const {
     if (i < 5)
         return true;
+    if (i == kTabCount - 1 && cfg_.port && cfg_.port->netplay.enabled)
+        return true;
     for (const auto& o : options_)
         if (o.tab == kTabs[i][0])
             return true;
@@ -1095,6 +1099,88 @@ std::string MenuUi::tab_mods() {
     return s;
 }
 
+// Play over a local network (docs/NETPLAY.md). Not settings but actions: a match with someone else
+// is arranged each time.
+std::string MenuUi::tab_online() {
+    std::string s;
+    if (cfg_.port && cfg_.port->netplay.enabled) {
+        if (mode_ == Mode::InGame) {
+            s += "<div class=\"pnote\">" +
+                 std::string(net::session().active()
+                                 ? "Playing with another computer. Quit Game ends it for both."
+                                 : "To play with another computer, go back to the launcher.") +
+                 "</div>";
+        } else {
+            const std::string both =
+                "<br/><br/>Both computers need this game in the same version, with the same mods, "
+                "and a disc of the same release.";
+            s += row_button("r-host", "online:host", "Host a match", "Host",
+                            "Waits for the other player, then starts the game on both computers. "
+                            "You are player 1.<br/><br/>Your memory card, your moves and the shape "
+                            "of your picture are used on both. Nothing is saved to either card."
+                            + both, playable());
+            s += row_button("r-join", "online:join", "Join a match", "Join",
+                            "Looks for a host on the local network, or at the address below. You "
+                            "are player 2." + both, playable());
+            const std::string a = draft_.get("online_address");
+            s += row_button("r-online_address", "edit:online_address", "Host's address",
+                            edit_key_ == "online_address" ? edit_text_ + "_"
+                            : a.empty()                   ? std::string("Search")
+                                                          : a,
+                            "Leave it empty to search the local network. Otherwise the address or "
+                            "name of the host's computer.<br/><br/>Press Enter (or click), type, "
+                            "then Enter again.");
+            s += row_cycle("online_delay", "Input delay",
+                           std::to_string(std::clamp(draft_.get_int("online_delay", 3), 1, 10)),
+                           "Frames (1/60 second) between a button and the game, used when you host. "
+                           "More is smoother on a slow connection, fewer is more direct. 2 or 3 "
+                           "suits a cable, 4 or 5 Wi-Fi.", false);
+        }
+    }
+    return s + port_rows("online");
+}
+
+void MenuUi::start_online(bool host) {
+    if (!host_.online || !playable())
+        return;
+    apply();
+    const std::string err = host_.online(host, draft_.get("online_address"));
+    if (!err.empty()) {
+        message("Online play", err);
+        return;
+    }
+    online_wait_ = true;
+    modal_open_ = true;
+    modal_ = {host ? "Waiting for the other player" : "Looking for the host",
+              host ? "On the other computer: Settings, Online, Join."
+                   : "On the other computer: Settings, Online, Host.",
+              "", false};
+    want_focus_ = "modal-ok";
+    dirty_ = true;
+}
+
+void MenuUi::tick_online() {
+    if (!online_wait_)
+        return;
+    auto& s = net::session();
+    s.poll();
+    if (s.state() == net::State::Ready) {
+        online_wait_ = false;
+        if (host_.start)
+            host_.start();
+    } else if (s.state() == net::State::Ended) {
+        online_wait_ = false;
+        message("Online play", s.error());
+    }
+}
+
+void MenuUi::message(const std::string& title, const std::string& text) {
+    modal_open_ = true;
+    modal_ = {title, text, "", false};
+    want_focus_ = "modal-ok";
+    dirty_ = true;
+}
+
 std::string MenuUi::page_panel() {
     descs_.clear();
     refresh_options();
@@ -1115,6 +1201,7 @@ std::string MenuUi::page_panel() {
     case 2: s += tab_graphics(); break;
     case 3: s += tab_sound(); break;
     case 4: s += tab_mods(); break;
+    case 6: s += tab_online(); break;
     default: s += port_rows(kTabs[tab_][0]); break;
     }
     s += "</div><div id=\"pdesc\"><div id=\"pdesc-title\"></div><div id=\"pdesc-text\"></div><div "
@@ -1157,7 +1244,8 @@ std::string MenuUi::page_modal() const {
              (mode_ == Mode::InGame ? "Desktop" : "Quit") + "</div>"
              "<div id=\"modal-cancel\" class=\"button focusable\" act=\"modal-ok\">Cancel</div>";
     else
-        s += "<div id=\"modal-ok\" class=\"button focusable\" act=\"modal-ok\">OK</div>";
+        s += "<div id=\"modal-ok\" class=\"button focusable\" act=\"modal-ok\">" +
+             std::string(online_wait_ ? "Cancel" : "OK") + "</div>";
     return s + "</div></div>";
 }
 
@@ -1268,6 +1356,8 @@ void MenuUi::adjust(const std::string& key, int step) {
     } else if (key == "hud_layout") {
         draft_.set("hud_layout",
                    cycle({{"edges", ""}, {"center", ""}}, draft_.get("hud_layout", "edges"), step));
+    } else if (key == "online_delay") {
+        draft_.set(key, std::to_string(std::clamp(draft_.get_int(key, 3) + step, 1, 10)));
     } else if (key == "rumble" || key == "volume") {
         const int v = std::clamp(draft_.get_int(key, 100) + step * 10, 0, 100);
         draft_.set(key, std::to_string(v));
@@ -1341,6 +1431,10 @@ void MenuUi::apply() {
 void MenuUi::back() {
     if (modal_open_) {  // OK on a message, Cancel on the quit question
         modal_open_ = false;
+        if (online_wait_) {
+            online_wait_ = false;
+            net::session().end("");
+        }
         want_focus_ = modal_.confirm_quit && panel_ ? "p-quit" : "l-start";
         dirty_ = true;
         return;
@@ -1483,6 +1577,8 @@ void MenuUi::run_act(const std::string& act, Rml::Event* ev) {
         mod_action(kind, arg);
     } else if (kind == "open-textures") {
         open_folder(texture_pack_dir(draft_.get("texture_pack"), config_dir_));
+    } else if (kind == "online") {
+        start_online(arg == "host");
     } else if (kind == "open-dir") {
         open_folder(config_dir_ / arg);
     } else if (kind == "open-mods") {
@@ -1852,6 +1948,7 @@ bool MenuUi::handle(const SDL_Event& ev, const MouseMap& map) {
 }
 
 void MenuUi::tick() {
+    tick_online();
     if (verifying_ && verify_.valid() &&
         verify_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         disc_ = verify_.get();

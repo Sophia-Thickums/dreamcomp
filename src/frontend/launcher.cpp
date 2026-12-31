@@ -126,6 +126,7 @@ public:
             outcome_ = Outcome::Start;
             done_ = true;
         };
+        host.online = ctx_.online;
         host.exit_game = [this] {
             outcome_ = Outcome::Quit;
             done_ = true;

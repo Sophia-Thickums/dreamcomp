@@ -23,6 +23,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "dream/render/png.h"
@@ -119,6 +120,7 @@ struct Overlay::Impl {
     std::vector<std::function<void()>> guest_actions;  // run on the game thread
     DrawMode want;
     Image front;
+    std::string notice_title, notice_text;  // Overlay::notice, waiting to be shown
     bool want_open = false, want_hud = false, want_quit = false, stop = false;
     std::uint64_t vblank_frame = 0;
     bool shot_pending = false;
@@ -213,12 +215,15 @@ struct Overlay::Impl {
             want_open = want_hud = want_quit = false;
             const DrawMode mode = want;
             const std::uint64_t frame = vblank_frame;
+            const std::string title = std::exchange(notice_title, {}), text = std::exchange(notice_text, {});
             lock.unlock();
             if (do_hud)
                 open_hud(hud_list.load());
             work(evs, do_open, mode, frame);
             if (do_quit && ui && open.load())
                 ui->ask_quit();
+            if (!title.empty() && ui)
+                ui->message(title, text);
             lock.lock();
         }
     }
@@ -757,6 +762,15 @@ void Overlay::draw(std::uint32_t* rgba, unsigned w, unsigned h, unsigned view_w,
 }
 const std::uint32_t* Overlay::render_window(unsigned view_w, unsigned view_h, bool& changed) {
     return impl_->render_window(view_w, view_h, changed);
+}
+void Overlay::notice(const std::string& title, const std::string& text) {
+    {
+        std::lock_guard<std::mutex> lock(impl_->q);
+        impl_->notice_title = title;
+        impl_->notice_text = text;
+        impl_->want_open = !impl_->open.exchange(true);
+    }
+    impl_->cv.notify_one();
 }
 void Overlay::on_vblank(std::uint64_t frame) { impl_->on_vblank(frame); }
 void Overlay::on_paused_tick() { impl_->run_guest_actions(); }

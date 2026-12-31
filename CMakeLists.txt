@@ -27,11 +27,22 @@ endif()
 add_subdirectory(engine)
 include(cmake/DreamcompPort.cmake)
 
+# Play over a local network (docs/NETPLAY.md): shared by the launcher and the running game.
+add_library(dreamcomp_net STATIC src/net.cpp)
+target_compile_features(dreamcomp_net PUBLIC cxx_std_20)
+if(WIN32)
+  target_link_libraries(dreamcomp_net PUBLIC ws2_32)
+endif()
+#   cmake --build <build> --target dreamcomp_net_tests && <build>/dreamcomp/dreamcomp_net_tests
+find_package(Threads REQUIRED)
+add_executable(dreamcomp_net_tests EXCLUDE_FROM_ALL src/tests/test_net.cpp)
+target_link_libraries(dreamcomp_net_tests PRIVATE dreamcomp_net Threads::Threads)
+
 # The dreamcomp layer linked into every port executable. An OBJECT library, because its
 # extensions register themselves from static constructors that a static library would drop.
 add_library(dreamcomp_core OBJECT src/core.cpp src/settings.cpp src/hud.cpp src/sharp2d.cpp)
 target_include_directories(dreamcomp_core PUBLIC ${DREAMCOMP_ROOT}/include)
-target_link_libraries(dreamcomp_core PUBLIC dream::runtime dream::render)
+target_link_libraries(dreamcomp_core PUBLIC dream::runtime dream::render dreamcomp_net)
 target_compile_features(dreamcomp_core PUBLIC cxx_std_20)
 target_compile_definitions(dreamcomp_core PRIVATE DREAMCOMP_VERSION="${PROJECT_VERSION}")
 if(TARGET dream_render_vk)

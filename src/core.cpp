@@ -11,6 +11,8 @@
 //   --launcher-screenshot FILE.png   render the frontend's screens to PNGs and exit
 //   --launcher-screen NAME           the screen to open / to capture (--launcher-tab: alias)
 // In a window, Escape or a pad's Select/Back opens the settings panel over the running game.
+//   --net-host / --net-join ADDR     play with another computer without the launcher (docs/NETPLAY.md;
+//                                    ADDR "search" asks the local network); --net-port N
 //   --launcher-size WxH              the launcher window's size (default 1280x720)
 // Settings it turns into engine flags: texture_pack, dump_textures (docs/TEXTURE-PACKS.md),
 // rumble (--rumble), mods (--mod, docs/MODS.md), aspect, fullscreen, scale.
@@ -20,14 +22,19 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
 #include "dream/render/display_list.h"
 #include "dream/runtime/host_ext.h"
+#include "dream/runtime/maple/maple.h"
 #include "dream/runtime/system.h"
 #include "dreamcomp/port.h"
 #include "dreamcomp/hud.h"
@@ -35,6 +42,7 @@
 #include "dreamcomp/settings.h"
 
 #include "dreamcomp/frontend.h"
+#include "net.h"
 
 #ifndef DREAMCOMP_VERSION
 #define DREAMCOMP_VERSION "?"
@@ -239,7 +247,11 @@ float parse_aspect(const std::string& s) {
 // Aspect ratio, as in the N64 recomps: `aspect = original` always shows the 4:3 picture (bars
 // on a wider window), `expanded` widens the game's view to the window's own shape, never
 // stretching. Older values ("4:3", "16:9", ...) read as original / expanded.
+float g_net_aspect = 0.0f;  // play over a network: the host's shape, on both sides, for this run
+
 bool expanded_aspect() {
+    if (g_net_aspect > 0.0f)
+        return g_net_aspect > 4.0f / 3.0f + 0.01f;
     if (!g_port || !g_port->widescreen)
         return false;
     const std::string a = g_settings.get("aspect", "expanded");
@@ -270,10 +282,125 @@ float parse_ratio(const std::string& s) {
 
 // The shape Expanded asks for from a window of `window_aspect` (0: not known yet).
 float expanded_target(float window_aspect) {
+    if (g_net_aspect > 0.0f)
+        return g_net_aspect;
     const float a = g_fixed_aspect > 0.0f ? g_fixed_aspect
                     : window_aspect > 0.0f ? window_aspect
                                            : 16.0f / 9.0f;
     return std::clamp(a, 4.0f / 3.0f, g_port ? g_port->max_aspect : 4.0f / 3.0f);
+}
+
+// ---- play over a local network (docs/NETPLAY.md) ---------------------------------------------------
+
+// Everything the enabled mods put in place of the disc's files, as one number: two games with
+// different files would part ways at the first one loaded.
+std::uint64_t mods_digest(std::vector<std::string> args) {
+    add_input_and_mod_flags(args, g_settings.file().parent_path());
+    std::uint64_t h = 1469598103934665603ull;
+    const auto add = [&h](const std::string& s) {
+        for (const char c : s) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+        h = (h ^ 0x100u) * 1099511628211ull;
+    };
+    for (std::size_t i = 1; i + 1 < args.size(); ++i) {
+        if (args[i] != "--mod")
+            continue;
+        const auto root = std::filesystem::u8path(args[i + 1]);
+        std::error_code ec;
+        std::vector<std::filesystem::path> files;
+        for (const auto& e : std::filesystem::recursive_directory_iterator(root, ec))
+            if (e.is_regular_file(ec))
+                files.push_back(e.path());
+        std::vector<std::pair<std::string, std::filesystem::path>> named;
+        for (const auto& f : files) named.emplace_back(f.lexically_relative(root).generic_string(), f);
+        std::sort(named.begin(), named.end());
+        for (const auto& [name, f] : named) {
+            std::ifstream in(f, std::ios::binary);
+            add(name);
+            add({std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()});
+        }
+    }
+    return h;
+}
+
+// Begins hosting or joining; empty, or why it could not.
+std::string online_begin(const std::vector<std::string>& args, bool host, const std::string& address) {
+    if (!g_port || !g_port->netplay.enabled)
+        return "This game has no online play.";
+    net::Terms t;
+    char mods[32];
+    std::snprintf(mods, sizeof mods, "%016llx", static_cast<unsigned long long>(mods_digest(args)));
+    t.id = std::string(g_port->id) + "|" DREAMCOMP_VERSION "|" + port_version_ref() + "|" + mods;
+    if (host) {
+        std::string disc = flag_value(args, "--disc"), vmu = flag_value(args, "--vmu");
+        if (disc.empty())
+            disc = g_settings.get("disc");
+        if (vmu.empty())
+            vmu = g_settings.get("vmu", (default_config_dir(g_port->id) / "vmu_a1.bin").string());
+        t.state = std::string("aspect = ") + (expanded_aspect() ? "16:9" : "4:3") + "\n";
+        if (g_port->netplay.state)
+            t.state += g_port->netplay.state(g_settings, std::filesystem::u8path(disc));
+        std::ifstream in(std::filesystem::u8path(vmu), std::ios::binary);
+        t.card.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        if (t.card.size() != 131072)
+            t.card.clear();  // none yet: both make an empty one
+        // The console counts seconds from 1950.
+        t.clock = static_cast<std::uint32_t>(std::time(nullptr) + 631152000);
+        t.delay = static_cast<unsigned>(std::clamp(g_settings.get_int("online_delay", 3), 1, 10));
+    }
+    const std::string port = flag_value(args, "--net-port");
+    auto& s = net::session();
+    if (!s.begin(host, address == "search" ? std::string() : address, std::move(t),
+                 port.empty() ? net::kPort : static_cast<std::uint16_t>(std::atoi(port.c_str()))))
+        return s.error();
+    return {};
+}
+
+// The two have met: this run starts from what the host handed over.
+void online_apply(std::vector<std::string>& args) {
+    const auto& s = net::session();
+    const auto& t = s.terms();
+    const auto line = t.state.find('\n');
+    const std::string first = t.state.substr(0, line);
+    g_net_aspect = first == "aspect = 16:9" && g_port->widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
+    if (g_port->netplay.set_state)
+        g_port->netplay.set_state(line == std::string::npos ? std::string() : t.state.substr(line + 1));
+    // A copy of the host's card, on both sides: neither player's own card is written to.
+    const auto card = g_settings.file().parent_path() / "online" /
+                      (s.host() ? "card-host.bin" : "card-join.bin");
+    std::error_code ec;
+    std::filesystem::create_directories(card.parent_path(), ec);
+    std::filesystem::remove(card, ec);
+    if (!t.card.empty())
+        std::ofstream(card, std::ios::binary)
+            .write(reinterpret_cast<const char*>(t.card.data()),
+                   static_cast<std::streamsize>(t.card.size()));
+    for (const char* f : {"--vmu", "--rtc-seed", "--render-aspect", "--aspect"}) drop_flag(args, f, true);
+    args.insert(args.end(), {"--vmu", card.string(), "--rtc-seed", std::to_string(t.clock)});
+    std::printf("online: playing as player %u, input delay %u frames\n", s.player() + 1, t.delay);
+}
+
+// --net-host / --net-join: the same without the launcher, waiting on the console.
+void online_from_flags(std::vector<std::string>& args) {
+    const bool host = has_flag(args, "--net-host");
+    const std::string to = flag_value(args, "--net-join");
+    if (!host && to.empty())
+        return;
+    const std::string err = online_begin(args, host, to);
+    if (!err.empty()) {
+        std::fprintf(stderr, "online: %s\n", err.c_str());
+        std::exit(1);
+    }
+    std::printf("online: %s\n", host ? "waiting for the other player" : "looking for the host");
+    std::fflush(stdout);
+    auto& s = net::session();
+    while (s.state() == net::State::Waiting) {
+        s.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    if (s.state() != net::State::Ready) {
+        std::fprintf(stderr, "online: %s\n", s.error().c_str());
+        std::exit(1);
+    }
 }
 
 class Core final : public dream::host::Extension {
@@ -328,6 +455,10 @@ public:
         // player's choices, and everything below builds the engine's flags from them.
         if (!shot.empty() || (play && !no_launcher))
             run_launcher(args, shot, shot_tab, shot_size);
+        online_from_flags(args);
+        drop_flag(args, "--net-host", false);
+        drop_flag(args, "--net-join", true);
+        drop_flag(args, "--net-port", true);
         // `--set` is parsed after this, but the texture keys decide which engine flags to add
         // here, so those two are applied now. parse_arg sets them again to the same value, and a
         // setting only becomes dirty once, so --save-settings behaves as it does for any key.
@@ -367,6 +498,8 @@ public:
                         g_settings.set(o.key, args[i + 1].substr(eq + 1));
             }
         add_texture_flags(args, g_settings.file().parent_path());
+        if (net::session().active())
+            online_apply(args);
         const bool own_mods = has_flag(args, "--mod");  // a test run names exactly what it wants
         add_input_and_mod_flags(args, g_settings.file().parent_path());
         if (g_port && g_port->prepare) {
@@ -496,6 +629,9 @@ public:
         ctx.port = g_port;
         ctx.config = flag_value(args, "--config");
         ctx.exe_dir = exe_dir(args[0]);
+        ctx.online = [&args](bool host, const std::string& address) {
+            return online_begin(args, host, address);
+        };
         ctx.screenshot = shot;
         ctx.tab = tab;
         ctx.version = version_line();
@@ -615,6 +751,76 @@ public:
             g_port->widescreen(sys, widescreen() ? target_aspect() : 4.0f / 3.0f);
         if (g_port && g_port->on_vblank)
             g_port->on_vblank(sys, g_settings);
+        online_digest(sys);
+    }
+
+    // --- play over a network ---
+    unsigned fixed_players() override { return net::session().active() ? 2u : 0u; }
+
+    // A digest of the game's memory: a 64th of it each vblank, compared every 64.
+    void online_digest(dream::System& sys) {
+        auto& s = net::session();
+        if (!s.active())
+            return;
+        constexpr std::size_t kSlice = (16u << 20) / 64;
+        const std::uint8_t* p = sys.memory.ram() + kSlice * (net_frame_ % 64);
+        std::uint64_t h = net_digest_;
+        for (std::size_t i = 0; i < kSlice; i += 8) {
+            std::uint64_t v;
+            std::memcpy(&v, p + i, 8);
+            h = (h ^ v) * 0x9E3779B97F4A7C15ull;
+            h ^= h >> 32;
+        }
+        net_digest_ = h;
+        if (net_frame_ % 64 == 63)
+            s.digest(net_frame_, h);
+    }
+
+    // The pads the guest is about to read: this machine's go to the other one, and both get the
+    // two that belong to this frame.
+    void on_pads(dream::maple::ControllerState* const* pads, unsigned ports) override {
+        auto& s = net::session();
+        if (!net_started_ && !s.active())
+            return;
+        net_started_ = true;
+        if (ports < 2 || !pads[0] || !pads[1])
+            return;
+        const auto& in = *pads[0];
+        const net::Pad mine{in.buttons, in.rtrigger, in.ltrigger, in.joy_x, in.joy_y, in.joy2_x, in.joy2_y};
+        std::array<net::Pad, 2> both{};
+        s.submit(net_frame_, mine);
+        // In a window guest_paused() has already waited, so this only waits headless.
+        while (s.active() && !s.wait(net_frame_, both, std::chrono::milliseconds(100))) {
+        }
+        if (!s.active()) {
+            both = {};
+            both[s.player()] = mine;
+            if (!net_over_) {
+                net_over_ = true;
+                std::printf("online: %s (frame %llu)\n", s.error().c_str(),
+                            static_cast<unsigned long long>(net_frame_));
+#ifdef DREAMCOMP_WITH_FRONTEND
+                if (overlay_)
+                    overlay_->notice("Online play has ended",
+                                     s.error() + " You can play on alone; Quit Game goes back to "
+                                                 "the launcher.");
+#endif
+            }
+        }
+        for (unsigned i = 0; i < 2; ++i) {
+            const net::Pad& p = both[i];
+            *pads[i] = {p.buttons, p.rtrigger, p.ltrigger, p.x, p.y, p.x2, p.y2};
+        }
+        ++net_frame_;
+    }
+
+    // The other side's pads for the next frame are late: a moment is waited out, longer holds the
+    // game with the window still answering.
+    bool online_late() {
+        auto& s = net::session();
+        std::array<net::Pad, 2> both;
+        return net_started_ && s.active() && !s.wait(net_frame_, both, std::chrono::milliseconds(12)) &&
+               s.active();
     }
 
     // Widescreen HUD correction (PortInfo::hud, docs/HUD.md, src/hud.cpp) with the port's and the
@@ -834,7 +1040,12 @@ public:
     bool overlay_open() override { return overlay_ && overlay_->is_open(); }
     // The HUD editor's pause (P key / Pause button): the game holds at its vblank and the last
     // frame is redrawn with each HUD change (host_ext.h guest_paused).
-    bool guest_paused() override { return hud_paused_.load(std::memory_order_relaxed); }
+    // Not in a network game, where the other side would have to stop as well.
+    bool guest_paused() override {
+        if (net::session().active())
+            return online_late();
+        return hud_paused_.load(std::memory_order_relaxed);
+    }
     void on_paused_tick() override {
         if (overlay_)
             overlay_->on_paused_tick();
@@ -893,6 +1104,14 @@ public:
     }
 
     void on_stop(dream::System& sys, const char* why) override {
+        if (net_started_) {
+            auto& s = net::session();
+            std::printf("online: %llu frames, waited for the other side %llu times, %.1f ms at most%s\n",
+                        static_cast<unsigned long long>(net_frame_),
+                        static_cast<unsigned long long>(s.waits), s.wait_ms_max,
+                        s.active() ? ", in step to the end" : "");
+            s.end("");
+        }
 #ifdef DREAMCOMP_WITH_FRONTEND
         overlay_.reset();
 #endif
@@ -941,6 +1160,8 @@ private:
     std::atomic<bool> hud_watch_{false};
     std::atomic<bool> hud_paused_{false};
     std::uint64_t hud_snap_seq_ = 0;
+    std::uint64_t net_frame_ = 0, net_digest_ = 0;  // play over a network
+    bool net_started_ = false, net_over_ = false;
     std::mutex hud_mutex_;  // hud_snapshot_ for the overlay thread
     hud::Snapshot hud_snapshot_;
     bool hud_snapshot_ready_ = false;

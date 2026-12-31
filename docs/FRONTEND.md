@@ -76,6 +76,7 @@ fullscreen rebuilds the render target at the new shape once the window has held 
 (`Core::follow_window`, `HostControls::set_render_aspect`). There is no stretch or crop mode any
 more. Older settings values read as: `4:3` -> original, any other ratio -> expanded.
 | Sound | Master volume, Loud sounds (Original = the console's hard clipping / Softened = `--soft-clip`) | live |
+| Online | Host, Join, the host's address, input delay (docs/NETPLAY.md); only with `PortInfo::netplay` or a port's own `online` options | actions: the game starts when both have met |
 | Mods | Texture pack, Open texture folder, Dump textures, mods list (on/off, ▲▼ order, first wins), Open mods folder | next start |
 
 Option rows copy RecompFrontend's radio rows: the name, then every choice in a row; the selected

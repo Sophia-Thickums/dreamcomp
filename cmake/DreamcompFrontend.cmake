@@ -142,7 +142,7 @@ target_include_directories(dreamcomp_frontend
 target_compile_definitions(dreamcomp_frontend PRIVATE RMLUI_SDL_VERSION_MAJOR=3)
 target_compile_features(dreamcomp_frontend PUBLIC cxx_std_20)
 target_link_libraries(dreamcomp_frontend
-  PUBLIC dream::runtime dream::translator dream::render dream::render_vk
+  PUBLIC dream::runtime dream::translator dream::render dream::render_vk dreamcomp_net
   PRIVATE RmlUi::RmlUi SDL3::SDL3)
 # The backends are third-party code: keep the build log about our own.
 set_source_files_properties(${_be}/RmlUi_Platform_SDL.cpp ${_be}/RmlUi_Renderer_SDL.cpp

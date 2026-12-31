@@ -44,6 +44,7 @@ struct UiHost {
     std::function<void()> exit_game;      // quit the program
     std::function<void()> to_launcher;    // InGame: end the game, open the launcher again
     std::function<void()> open_bindings;  // InGame: the engine's controller screen
+    std::function<std::string(bool, const std::string&)> online;  // Pregame: LaunchContext::online
     std::function<void()> applied;        // after Apply: settings that apply live
     // The controller bindings file (empty: the engine's default) and, after the Controls tab
     // rewrote it, a call to make the running game use it.
@@ -71,6 +72,7 @@ public:
     static std::vector<std::string> all_screens();
     std::string screen_name() const;
     void open_panel(const std::string& tab = {});  // empty: the last tab used
+    void message(const std::string& title, const std::string& text);
     void ask_quit();                               // the quit question (Guide button, Quit Game)
     // The page itself, hidden while the HUD editor (F1) shares the overlay.
     void set_visible(bool on);
@@ -114,6 +116,9 @@ private:
     std::string tab_graphics();
     std::string tab_sound();
     std::string tab_mods();
+    std::string tab_online();
+    void start_online(bool host);
+    void tick_online();
     std::string port_rows(const std::string& tab);  // PortInfo::options
     const PortOption* port_option(const std::string& key) const;
     bool tab_shown(int i) const;                    // Moves, Online: only when the port fills them
@@ -192,6 +197,7 @@ private:
     };
     bool modal_open_ = false;
     Modal modal_;
+    bool online_wait_ = false;  // the dialog is "waiting for the other player"
 
     DiscCheck disc_;
     bool verifying_ = false;

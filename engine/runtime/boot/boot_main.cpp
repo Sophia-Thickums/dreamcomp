@@ -2358,7 +2358,12 @@ int main(int argc, char** argv) {
     // Players 2-4: a controller (and pack) on ports B-D exists only while a pad drives that
     // player, so a game sees the second controller appear when it is plugged in.
     std::array<dream::maple::Controller*, dream::maple::Bus::kPorts> port_pads{pad_ptr};
+    unsigned fixed_players = 0;  // host_ext.h
+    for (auto* e : dream::host::extensions())
+        fixed_players = std::max(fixed_players, e->fixed_players());
     auto sync_ports = [&](unsigned players) {
+        if (fixed_players)
+            players = fixed_players;
         for (unsigned port = 1; port < dream::maple::Bus::kPorts; ++port) {
             const bool want = port < players;
             if (want == (port_pads[port] != nullptr))
@@ -2433,6 +2438,11 @@ int main(int argc, char** argv) {
                 if (port_pads[port])
                     port_pads[port]->state.buttons = static_cast<std::uint16_t>(0xFFFFu & ~held[port]);
         }
+        std::array<dream::maple::ControllerState*, dream::maple::Bus::kPorts> states{};
+        for (unsigned port = 0; port < states.size(); ++port)
+            states[port] = port_pads[port] ? &port_pads[port]->state : nullptr;
+        for (auto* e : dream::host::extensions())
+            e->on_pads(states.data(), static_cast<unsigned>(states.size()));
         maple.vblank();
     };
 #ifdef DREAM_WITH_RENDERER

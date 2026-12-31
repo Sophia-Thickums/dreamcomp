@@ -43,6 +43,8 @@ struct LaunchContext {
     std::filesystem::path exe_dir;         // frontend/ assets live here
     std::filesystem::path screenshot;      // non-empty: render, write PNG(s), no interaction
     std::string tab;                       // screen: launcher | settings/<general|controls|graphics|sound|mods>
+    // Begins hosting or joining (`address` empty: search the network); the message on failure.
+    std::function<std::string(bool host, const std::string& address)> online;
     std::string version;                   // shown bottom-left: "dreamcomp 0.1.0 · Soulcalibur 0.1.0"
     int width = 1280, height = 720;        // window (and screenshot) size
 };
@@ -87,6 +89,9 @@ public:
     ~Overlay();
     Overlay(const Overlay&) = delete;
     Overlay& operator=(const Overlay&) = delete;
+
+    // Opens the menu with a message over it (any thread).
+    void notice(const std::string& title, const std::string& text);
 
     bool on_event(const void* sdl_event);  // true: the overlay used it (host_ext.h)
     bool is_open() const;

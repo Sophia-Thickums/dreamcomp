@@ -25,6 +25,9 @@ class System;
 namespace dream::render {
 struct Frame;
 }
+namespace dream::maple {
+struct ControllerState;
+}
 
 namespace dream::host {
 
@@ -44,6 +47,14 @@ public:
     virtual void usage(std::FILE* out) { (void)out; }
     virtual void on_start(System& sys) { (void)sys; }
     virtual void on_vblank(System& sys) { (void)sys; }
+    // Controllers (dreamcomp: play over a network). fixed_players(): how many are connected for the
+    // whole run, whatever is plugged in (0: as plugged in). on_pads(): every vblank, right before
+    // the guest reads them, `pads[port]` (null: none there) as read from this machine; what is
+    // left in them is what the guest gets. This one may block: the guest waits.
+    virtual unsigned fixed_players() { return 0; }
+    virtual void on_pads(maple::ControllerState* const* pads, unsigned ports) {
+        (void)pads, (void)ports;
+    }
     // Each decoded display list, before it is drawn (window builds only). Vertices are in the
     // guest's 640x480 screen space and may be edited: widescreen HUD correction, debug overlays.
     virtual void on_frame(render::Frame& frame) { (void)frame; }

@@ -130,6 +130,17 @@ struct PortInfo {
     // After Apply in the in-game menu (game thread): re-read the live options.
     void (*on_settings)(Settings& settings) = nullptr;
 
+    // Two-player play over a local network (docs/NETPLAY.md): an Online tab with Host and Join.
+    // `state` is the text of whatever the port has changed about the game itself on this machine
+    // (edited moves...), asked of the host; `set_state` makes this machine's game use it for this
+    // run, on both sides, instead of the player's settings.
+    struct Netplay {
+        bool enabled = false;
+        std::string (*state)(Settings& settings, const std::filesystem::path& disc) = nullptr;
+        void (*set_state)(const std::string& state) = nullptr;
+    };
+    Netplay netplay;
+
     // Anything else the port wants each vblank (cheats, debug overlays...).
     void (*on_vblank)(dream::System& sys, Settings& settings) = nullptr;
     // Every display list about to be drawn (game thread), before the HUD correction: a port can
