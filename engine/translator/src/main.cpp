@@ -390,7 +390,8 @@ void write_functions_json(const std::string& path,
 int translate_view(const dream::translator::GameConfig& cfg, const dream::translator::Image& img,
                    const std::vector<std::uint32_t>& seeds, const std::string& stem,
                    const std::filesystem::path& out_dir, const dream::translator::EmitOptions& opt,
-                   const dream::translator::SymbolTable* syms) {
+                   const dream::translator::SymbolTable* syms,
+                   const std::string& module = {}) {
     dream::translator::DiscoverOptions dopt;
     dopt.seeds = seeds;
     dopt.follow_pointers = cfg.pointers;
@@ -410,11 +411,16 @@ int translate_view(const dream::translator::GameConfig& cfg, const dream::transl
     std::size_t named = 0;
     if (syms)
         named = dream::translator::apply_symbols(*syms, fns);
-    // [hooks] (dreamcomp): "name" hooks entry and exit, "name@entry" / "name@exit" one side. Only
-    // the main image view carries hooks; an address that is not a function entry here is fatal,
-    // because a hook that silently never fires is the worst outcome.
-    if (!opt.overlay && stem.find("_reloc_") == std::string::npos) {
-        for (const auto& [addr, spec] : cfg.hooks) {
+    // [hooks] (dreamcomp): "name" hooks entry and exit, "name@entry" / "name@exit" one side.
+    // "FILE.BIN:name" hooks the code loaded from that [[relocations]] file; without a file, the
+    // main image. An address that is not a function entry there is fatal, because a hook that
+    // silently never fires is the worst outcome.
+    {
+        for (const auto& [addr, full] : cfg.hooks) {
+            const auto colon = full.find(':');
+            if ((colon == std::string::npos ? std::string() : full.substr(0, colon)) != module)
+                continue;
+            const std::string spec = colon == std::string::npos ? full : full.substr(colon + 1);
             const std::uint32_t at = to_link_space(cfg, addr);
             std::string name = spec;
             bool entry = true, exit = true;
@@ -532,6 +538,19 @@ int cmd_game(int argc, char** argv) {
     std::filesystem::create_directories(out_dir);
     std::vector<std::uint32_t> seeds{to_link_space(cfg, cfg.entry)};
     for (std::uint32_t a : cfg.extra_functions) seeds.push_back(to_link_space(cfg, a));
+    for (const auto& [addr, spec] : cfg.hooks) {
+        const auto colon = spec.find(':');
+        if (colon == std::string::npos)
+            continue;
+        bool known = false;
+        for (const auto& rel : cfg.relocations)
+            known |= !rel.file.empty() && std::filesystem::path(rel.file).filename().string() == spec.substr(0, colon);
+        if (!known) {
+            std::fprintf(stderr, "[hooks] 0x%08x: \"%s\": no [[relocations]] entry has that file\n", addr,
+                         spec.c_str());
+            return 2;
+        }
+    }
     int rc = translate_view(cfg, img, seeds, cfg.id, out_dir, opt, cfg.symbols ? &syms : nullptr);
     // Relocated copies: the same bytes viewed at the address they execute from. A destination
     // that appears more than once (overlays) numbers its later units _2, _3, ...; the game's
@@ -582,8 +601,11 @@ int cmd_game(int argc, char** argv) {
         if (rel.no_fold)
             view_opt.fold_literals = false;
         view_opt.overlay = rel.overlay;
+        // A copy of part of the main image carries no hooks ("-" is no file's name).
+        const std::string module =
+            rel.file.empty() ? "-" : std::filesystem::path(rel.file).filename().string();
         rc |= translate_view(cfg, view, seeds_r, stem, out_dir, view_opt,
-                             cfg.symbols ? &syms : nullptr);
+                             cfg.symbols ? &syms : nullptr, module);
     }
     return rc;
 }

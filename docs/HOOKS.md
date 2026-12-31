@@ -11,7 +11,13 @@
    0x8C0ABCDE = "camera_update"        # entry and exit
    0x8C0F0000 = "draw_hud@entry"       # entry only
    0x8C012345 = "set_viewport@exit"    # exit only
+   0x8C4BA96C = "GGAM.BIN:damage@entry"  # code loaded from a disc file
    ```
+
+   A function in code the game loads from the disc needs the file's name in front, as spelled at
+   the end of its `[[relocations]] file = "..."`: several files share an address, so the address
+   alone does not say which one is meant. A file loaded at several addresses takes one line per
+   address.
 3. Define each named side in a port source file:
 
    ```cpp
@@ -26,7 +32,8 @@
    }
    ```
 4. Rebuild. The translator prints `hook <name> on 0x...` per hook. An address that is not a
-   function entry fails the translation; a named side without a definition fails the link.
+   function entry (in the named file), or a file no `[[relocations]]` entry has, fails the
+   translation; a named side without a definition fails the link.
 
 Rules of thumb:
 - **Exit hooks over vblank patches** when the game recomputes a value: the exit hook runs right
