@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,14 +42,18 @@ struct PortOption {
         Slider,  // 0..100 in steps of 10
         Text,    // typed on the keyboard: letters, digits and . : - (an address)
         Note,    // no setting: a line of text (`name`)
+        List,    // like Choice, shown one at a time: for more choices than fit in a row
+        Number,  // a whole number from `min` to `max` in steps of `step`
+        Folder,  // no setting: a button that opens <settings dir>/<key>, made if missing
     };
-    std::string tab = "mods";  // "general", "graphics", "sound", "mods" or "online" (that tab
-                               // exists only when a port puts an option in it)
+    std::string tab = "mods";  // "general", "graphics", "sound", "mods", "moves" or "online" (the
+                               // last two exist only when a port puts an option in them)
     Kind kind = Kind::OnOff;
     std::string key, name, help;
     std::string def = "false";  // the value when settings.ini does not have the key
     std::vector<std::pair<std::string, std::string>> choices;
     bool live = false;          // read again after Apply in game; otherwise next start
+    int min = 0, max = 100, step = 1;  // Number
 };
 
 // What PortInfo::prepare gets: called once per start, after the launcher, before the disc opens.
@@ -111,6 +116,14 @@ struct PortInfo {
 
     // The port's own rows in the menus.
     std::vector<PortOption> options;
+    // Rows that depend on other rows or on the running game (an editor: pick a thing, then change
+    // its values). Called before the menu is drawn anew with a copy of `options` to change; `get`
+    // reads a setting as it stands in the menu, applied or not. In game this is the game thread;
+    // in the launcher no game is running.
+    using OptionReader =
+        std::function<std::string(const std::string& key, const std::string& def)>;
+    void (*refresh_options)(std::vector<PortOption>& options, const OptionReader& get,
+                            const std::filesystem::path& settings_dir) = nullptr;
     // Builds what the enabled options need from the player's own disc (converted models...) into
     // cache_dir and names it as mod roots. Nothing made here is ever shipped or committed.
     void (*prepare)(PrepareContext& ctx) = nullptr;

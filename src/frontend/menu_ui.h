@@ -116,7 +116,8 @@ private:
     std::string tab_mods();
     std::string port_rows(const std::string& tab);  // PortInfo::options
     const PortOption* port_option(const std::string& key) const;
-    int tab_count() const;                          // Online only when the port fills it
+    bool tab_shown(int i) const;                    // Moves, Online: only when the port fills them
+    void refresh_options();                         // PortInfo::refresh_options into options_
     bool edit_event(const SDL_Event& ev);           // typing into a text row
     std::string row_cycle(const std::string& key, const std::string& name, const std::string& value,
                           const std::string& help, bool live);
@@ -171,6 +172,7 @@ private:
     Mode mode_;
     UiHost host_;
     Draft draft_;
+    std::vector<PortOption> options_;  // the port's rows as they stand now
     std::filesystem::path config_dir_;
     dream::translator::GameConfig game_;
     bool game_ok_ = false;

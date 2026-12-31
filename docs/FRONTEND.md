@@ -52,8 +52,11 @@ it; Quit Game is the fallback.
 ### Port options
 
 `PortInfo::options` (port.h `PortOption`) adds a port's own rows to the tabs: on/off, choice, slider,
-text (an address, typed on the keyboard) or a note. An option with `tab = "online"` makes an
-**Online** tab appear. Values live in settings.ini under the option's key; `live` ones are re-read
+text (an address, typed on the keyboard), a note, a list (a choice shown one at a time), a number
+with its range, or a button that opens a folder under the settings directory. An option with
+`tab = "moves"` or `"online"` makes a **Moves** or **Online** tab appear.
+`PortInfo::refresh_options` changes the rows each time the menu is drawn anew, from the values as
+they stand in the menu: an editor whose value rows follow the thing picked above them. Values live in settings.ini under the option's key; `live` ones are re-read
 after Apply through `PortInfo::on_settings`. `PortInfo::prepare` runs once per start, before the
 disc opens, and may build files from the player's own disc into `<settings dir>/generated` and add
 them as mod roots (after the player's own mods, so those win).

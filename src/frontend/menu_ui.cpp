@@ -25,8 +25,9 @@ constexpr const char* kTabs[][2] = {{"general", "General"},
                                     {"graphics", "Graphics"},
                                     {"sound", "Sound"},
                                     {"mods", "Mods"},
-                                      {"online", "Online"}};
-constexpr int kTabCount = 6;  // the last, Online, only for ports that fill it (tab_count())
+                                    {"moves", "Moves"},
+                                    {"online", "Online"}};
+constexpr int kTabCount = 7;  // Moves and Online only for ports that fill them (tab_shown())
 
 // PromptFont code points, the same table RecompFrontend uses (recompinput/src/input_types.cpp):
 // Xbox-style face buttons, whatever the pad.
@@ -292,6 +293,7 @@ MenuUi::MenuUi(const UiConfig& cfg, Mode mode, UiHost host)
         game_error_ = "the game's configuration file was not found next to the executable";
     }
     panel_ = mode_ == Mode::InGame;
+    refresh_options();
 }
 
 MenuUi::~MenuUi() {
@@ -379,8 +381,8 @@ void MenuUi::show(const std::string& screen) {
 }
 
 void MenuUi::open_panel(const std::string& tab) {
-    for (int i = 0; i < tab_count(); ++i)
-        if (tab == kTabs[i][0])
+    for (int i = 0; i < kTabCount; ++i)
+        if (tab == kTabs[i][0] && tab_shown(i))
             tab_ = i;
     if (!panel_ && mode_ == Mode::Pregame)
         panel_from_ = focus_id();
@@ -970,28 +972,37 @@ std::string MenuUi::tab_sound() {
 }
 
 const PortOption* MenuUi::port_option(const std::string& key) const {
-    if (cfg_.port)
-        for (const auto& o : cfg_.port->options)
-            if (o.key == key)
-                return &o;
+    for (const auto& o : options_)
+        if (o.key == key)
+            return &o;
     return nullptr;
 }
 
-int MenuUi::tab_count() const {
-    if (cfg_.port)
-        for (const auto& o : cfg_.port->options)
-            if (o.tab == "online")
-                return kTabCount;
-    return kTabCount - 1;
+bool MenuUi::tab_shown(int i) const {
+    if (i < 5)
+        return true;
+    for (const auto& o : options_)
+        if (o.tab == kTabs[i][0])
+            return true;
+    return false;
+}
+
+void MenuUi::refresh_options() {
+    if (!cfg_.port)
+        return;
+    options_ = cfg_.port->options;
+    if (cfg_.port->refresh_options)
+        cfg_.port->refresh_options(
+            options_,
+            [this](const std::string& key, const std::string& def) { return draft_.get(key, def); },
+            config_dir_);
 }
 
 // The port's own options (port.h PortOption), in the order the port lists them.
 std::string MenuUi::port_rows(const std::string& tab) {
     std::string s;
-    if (!cfg_.port)
-        return s;
     using Kind = PortOption::Kind;
-    for (const auto& o : cfg_.port->options) {
+    for (const auto& o : options_) {
         if (o.tab != tab)
             continue;
         const std::string v = draft_.get(o.key, o.def);
@@ -1015,6 +1026,18 @@ std::string MenuUi::port_rows(const std::string& tab) {
                             o.help + "<br/><br/>Press Enter (or click), type, then Enter again.");
             break;
         }
+        case Kind::List: {
+            std::string label = v;
+            for (const auto& [value, text] : o.choices)
+                if (value == v)
+                    label = text;
+            s += row_cycle(o.key, o.name, label, o.help, o.live);
+            break;
+        }
+        case Kind::Number: s += row_cycle(o.key, o.name, v, o.help, o.live); break;
+        case Kind::Folder:
+            s += row_button("r-dir-" + o.key, "open-dir:" + o.key, o.name, "Open", o.help);
+            break;
         case Kind::Note: s += "<div class=\"pnote\">" + esc(o.name) + "</div>"; break;
         }
     }
@@ -1074,9 +1097,11 @@ std::string MenuUi::tab_mods() {
 
 std::string MenuUi::page_panel() {
     descs_.clear();
+    refresh_options();
     std::string s = "<div id=\"shade\"></div><div id=\"panel\"><div id=\"ptabs\">";
-    for (int i = 0; i < tab_count(); ++i)
-        s += std::string("<div id=\"tab-") + kTabs[i][0] + "\" class=\"ptab focusable" +
+    for (int i = 0; i < kTabCount; ++i)
+        if (tab_shown(i))
+            s += std::string("<div id=\"tab-") + kTabs[i][0] + "\" class=\"ptab focusable" +
              (i == tab_ ? " active" : "") + "\" act=\"tab:" + std::to_string(i) + "\">" +
              kTabs[i][1] + "</div>";
     s += "<div class=\"pspacer\"></div><div id=\"p-quit\" class=\"pquit focusable\" "
@@ -1090,7 +1115,7 @@ std::string MenuUi::page_panel() {
     case 2: s += tab_graphics(); break;
     case 3: s += tab_sound(); break;
     case 4: s += tab_mods(); break;
-    default: s += port_rows("online"); break;
+    default: s += port_rows(kTabs[tab_][0]); break;
     }
     s += "</div><div id=\"pdesc\"><div id=\"pdesc-title\"></div><div id=\"pdesc-text\"></div><div "
          "id=\"pdesc-note\"></div></div></div><div id=\"pfoot\"><div id=\"phints\">";
@@ -1213,7 +1238,9 @@ void MenuUi::set_tab(int t) {
     if (!panel_)
         return;
     edit_key_.clear();
-    tab_ = (t % tab_count() + tab_count()) % tab_count();
+    const int dir = t < tab_ ? -1 : +1;
+    tab_ = (t + kTabCount) % kTabCount;
+    while (!tab_shown(tab_)) tab_ = (tab_ + dir + kTabCount) % kTabCount;  // General always is
     Rml::Element* f = focused();
     if (f && f->GetId().rfind("tab-", 0) == 0)
         want_focus_ = std::string("tab-") + kTabs[tab_][0];
@@ -1244,7 +1271,15 @@ void MenuUi::adjust(const std::string& key, int step) {
     } else if (key == "rumble" || key == "volume") {
         const int v = std::clamp(draft_.get_int(key, 100) + step * 10, 0, 100);
         draft_.set(key, std::to_string(v));
-    } else if (const PortOption* o = port_option(key)) {
+    } else if (const PortOption* o = port_option(key); o && o->kind == PortOption::Kind::List) {
+        std::vector<Choice> c;
+        for (const auto& [value, label] : o->choices) c.push_back({value, label});
+        if (!c.empty())
+            draft_.set(key, cycle(c, draft_.get(key, o->def), step));
+    } else if (o && o->kind == PortOption::Kind::Number) {
+        const int v = std::atoi(draft_.get(key, o->def).c_str()) + step * o->step;
+        draft_.set(key, std::to_string(std::clamp(v, o->min, o->max)));
+    } else if (o) {
         const int v = std::clamp(std::atoi(draft_.get(key, o->def).c_str()) + step * 10, 0, 100);
         draft_.set(key, std::to_string(v));
     }
@@ -1412,7 +1447,7 @@ void MenuUi::run_act(const std::string& act, Rml::Event* ev) {
     } else if (kind == "ask-quit") {
         ask_quit();
     } else if (kind == "tab") {
-        tab_ = std::clamp(std::atoi(arg.c_str()), 0, tab_count() - 1);
+        tab_ = std::clamp(std::atoi(arg.c_str()), 0, kTabCount - 1);
         want_focus_ = std::string("tab-") + kTabs[tab_][0];
         dirty_ = true;
     } else if (kind == "set") {
@@ -1448,6 +1483,8 @@ void MenuUi::run_act(const std::string& act, Rml::Event* ev) {
         mod_action(kind, arg);
     } else if (kind == "open-textures") {
         open_folder(texture_pack_dir(draft_.get("texture_pack"), config_dir_));
+    } else if (kind == "open-dir") {
+        open_folder(config_dir_ / arg);
     } else if (kind == "open-mods") {
         open_folder(config_dir_ / "mods");
     } else if (kind == "readme") {
